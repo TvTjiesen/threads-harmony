@@ -2,6 +2,8 @@
 
 ## 当前阶段
 
+**原生输入与宽屏复验（`native-interaction-refinement`）。** 写帖与讨论沿用原生 TextArea；输入后保留可见标签，字数与图序有明确语义，讨论按钮明确只保存到本机。宽屏仍使用官方 HdsTabs，新增只读工具检查侧栏边界。见[测试矩阵](TEST-MATRIX.md)和[产品路线](docs/product-roadmap.md)。
+
 **华为原生组件选型（`native-hds-design`）。** 写帖底栏用 ArkUI 普通／强调文字按钮，沿用键盘避让与大字布局；预览页的确认动作也交给系统按钮样式。试装的 HdsActionBar 前置操作只有图标，最终未保留。宽屏继续用官方竖向 HdsTabs，不更换导航架构。见[选型记录](docs/native-hds-design.md)和[测试矩阵](TEST-MATRIX.md)。
 
 **读位续接联合候选（`native-reading-continuity-rc`）。** 网页新增由用户操作的单条续读：只在本机保存公开作者或帖子地址，打开必须再次手动选择，也可忘记。原生讨论先定位目标回复，再请求键盘焦点，退出详情时在来源重新显示后请求还焦，不主动聚焦回复框。API 26 手机和平板模拟器已签装；真机折展、键鼠／读屏、正式帧指标及 Meta 授权尚未通过验收。见[联合验收](docs/reading-continuity-rc.md)与[测试矩阵](TEST-MATRIX.md)。

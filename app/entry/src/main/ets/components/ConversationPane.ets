@@ -156,6 +156,14 @@ export struct ConversationPane {
     return this.recipient || '原帖作者';
   }
 
+  private replyEntryLabel(): string {
+    return (this.draft.length > 0 ? '继续回复 ' : '回复 ') + this.recipientLabel();
+  }
+
+  private replyInputLabel(): string {
+    return '本机回复：' + this.recipientLabel();
+  }
+
   private replyRelation(row: ConversationReply): string {
     if (!row.toAuthor) {
       return '回复原帖';
@@ -187,7 +195,9 @@ export struct ConversationPane {
       this.rootPost()
       Button('回复原帖', { type: ButtonType.Capsule })
         .id('convo-reply-root').constraintSize({ minHeight: 48 }).buttonStyle(ButtonStyleMode.TEXTUAL)
-        .fontSize(14).fontColor($r('app.color.timeline_text_body')).onClick(() => this.editReply(''))
+        .fontSize(14).fontColor($r('app.color.timeline_text_body'))
+        .accessibilityText(this.rootAuthor ? `回复原帖，作者 ${this.rootAuthor}` : '回复原帖')
+        .onClick(() => this.editReply(''))
       Divider().strokeWidth(0.5).color($r('app.color.timeline_border'))
       Text(`讨论 · ${this.rows.length} 条回复`).margin({ top: 10 }).fontSize(17).fontWeight(FontWeight.Bold)
         .fontColor($r('app.color.timeline_text_primary'))
@@ -243,14 +253,14 @@ export struct ConversationPane {
       Row({ space: 10 }) {
         SymbolGlyph($r('sys.symbol.square_and_pencil')).fontSize('18vp')
           .fontColor([$r('app.color.timeline_text_secondary')]).accessibilityLevel('no')
-        Text((this.draft.length > 0 ? '继续回复 ' : '回复 ') + this.recipientLabel() + '…')
+        Text(this.replyEntryLabel() + '…')
           .fontSize(15).fontColor($r('app.color.timeline_text_body')).layoutWeight(1)
           .textAlign(TextAlign.Start).wordBreak(WordBreak.BREAK_WORD)
       }.width('100%')
     }.id('convo-compose').width('100%').constraintSize({ minHeight: 48 })
       .padding({ left: 14, right: 14, top: 8, bottom: 8 }).borderRadius(16)
       .backgroundColor($r('app.color.timeline_surface_muted')).margin({ top: 8, bottom: 8 })
-      .accessibilityText('展开编辑，回复 ' + this.recipientLabel()).onClick(() => this.onExpand())
+      .accessibilityText(this.replyEntryLabel()).onClick(() => this.onExpand())
   }
 
   @Builder
@@ -260,16 +270,19 @@ export struct ConversationPane {
       .padding({ top: 8, right: 10, bottom: 8, left: 10 }).maxLength(REPLY_LIMIT).fontSize(16)
       .fontColor($r('app.color.timeline_text_body')).placeholderColor($r('app.color.timeline_text_muted'))
       .borderRadius(12).backgroundColor($r('app.color.timeline_surface_muted')).enableKeyboardOnFocus(true)
-      .accessibilityText('本机回复内容，回复 ' + this.recipientLabel()).accessibilityDescription(this.contextLine)
+      .accessibilityText(this.replyInputLabel())
+      .accessibilityDescription(this.contextLine ? `最多 ${REPLY_LIMIT} 个字符。上下文：${this.contextLine}` :
+        `最多 ${REPLY_LIMIT} 个字符`)
       .enabled(!this.busy).onChange((value: string) => this.onDraft(value)).onAppear(() => this.focusEditor())
   }
 
   @Builder
   ReplySubmit() {
-    Button(this.busy ? '正在保存…' : '添加', { type: ButtonType.Capsule })
+    Button(this.busy ? '正在保存…' : '保存本机回复', { type: ButtonType.Capsule })
       .id('convo-submit').constraintSize({ minHeight: 48 }).padding({ left: 12, right: 12 }).fontSize(15)
       .fontColor($r('app.color.timeline_on_action')).backgroundColor($r('app.color.timeline_action'))
-      .accessibilityText('添加本机回复，不发送到 Threads')
+      .accessibilityText(`${this.busy ? '正在保存' : '保存'}本机回复：${this.recipientLabel()}`)
+      .accessibilityDescription('不会发送到 Threads')
       .enabled(!this.busy && this.draft.trim().length > 0 && this.draft.length <= REPLY_LIMIT)
       .onClick(() => this.onSend())
   }
@@ -278,10 +291,12 @@ export struct ConversationPane {
   Editor() {
     Column({ space: 4 }) {
       Row({ space: 8 }) {
-        Text('回复 ' + this.recipientLabel()).fontSize(15).fontWeight(FontWeight.Bold)
+        Text(this.replyInputLabel()).fontSize(15).fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.timeline_text_primary')).layoutWeight(1)
           .maxLines(this.largeText ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .accessibilityLevel('no')
         Text(`${this.draft.length}/${REPLY_LIMIT}`).fontSize(12).fontColor($r('app.color.timeline_text_secondary'))
+          .accessibilityText(`已输入 ${this.draft.length} 个字符，上限 ${REPLY_LIMIT} 个字符`)
       }.width('100%')
       Text('上下文：' + this.contextLine).width('100%').fontSize(13).fontColor($r('app.color.timeline_text_secondary'))
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })

@@ -2,6 +2,8 @@
 
 ## 当前阶段
 
+**草稿覆盖升级与紧凑导航复验（`native-upgrade-validation`）。** 在独立 API 26 模拟器干净安装旧包，保存两段合成文字与一张测试图；同签名覆盖后冷启动，草稿段序和文字仍在，第一段图片可在大图查看器加载。增加旧媒体模型回归和只读底栏几何检查；不改生产源码，本轮未实测视频和全媒体库迁移。见[测试矩阵](TEST-MATRIX.md)和[设备验收](docs/device-readiness.md)。
+
 **输入保护与设备复验（`native-input-validation`）。** 本轮增加空草稿专用写帖回归与同一公开帖浏览器接力回归，不改 ArkTS 生产源码。平板模拟器实测原生全屏侧栏及悬浮窗底部导航两种布局；短宽窗、实体键鼠、真实读屏、折展和正式帧指标仍独立验收。见[测试矩阵](TEST-MATRIX.md)和[设备验收](docs/device-readiness.md)。
 
 **原生输入与宽屏复验（`native-interaction-refinement`）。** 写帖与讨论沿用原生 TextArea；输入后保留可见标签，字数与图序有明确语义，讨论按钮明确只保存到本机。宽屏仍使用官方 HdsTabs，新增只读工具检查侧栏边界。见[测试矩阵](TEST-MATRIX.md)和[产品路线](docs/product-roadmap.md)。

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkWideNavigation, main } from './wide-navigation-check.mjs';
+import { checkCompactNavigation, checkWideNavigation, main } from './wide-navigation-check.mjs';
 
 const rect = (left, top, right, bottom) => ({ left, top, right, bottom });
 const node = (id, bounds, props = {}) => ({ id, rect: bounds, enabled: 'true', ...props });
@@ -34,6 +34,37 @@ test('wide check rejects controls outside the rail and actionable overlap', () =
   assert.throws(() => checkWideNavigation(overlap), /compose overlaps/);
 });
 
+const compact = () => [
+  node('bottom-navigation', rect(2025, 321, 2822, 1659)),
+  node('home-feed', rect(2025, 459, 2822, 1546)),
+  ...['首页', '搜索', '动态', '我的'].map((description, i) =>
+    node(`nav-${['home', 'search', 'activity', 'profile'][i]}`, rect(2208 + i * 107, 1565, 2316 + i * 107, 1640),
+      { description, selected: String(i === 0) })),
+  node('nav-compose', rect(2714, 1565, 2790, 1640)),
+];
+
+test('compact navigation accepts an offset floating window with a separate compose action', () => {
+  assert.deepEqual(checkCompactNavigation(compact()), { widthPx: 797, heightPx: 1338 });
+  assert.throws(() => checkCompactNavigation(wide()), /bottom-navigation/);
+  assert.throws(() => checkWideNavigation(compact()), /side-navigation/);
+});
+
+test('compact navigation rejects a row above the feed, invalid or duplicated nodes, and overlapping compose', () => {
+  const mutations = [
+    [nodes => { for (const node of nodes.slice(2)) { node.rect.top -= 200; node.rect.bottom -= 200; } }, /below the feed/],
+    [nodes => { nodes[3].rect.right = nodes[3].rect.left; }, /nav-search/],
+    [nodes => { nodes.push(nodes[6]); }, /nav-compose/],
+    [nodes => { nodes[6].rect.left = 2600; }, /overlap/],
+    [nodes => { nodes[6].rect.right = 2823; }, /below the feed/],
+    [nodes => { nodes[2].selected = false; }, /Home selection/],
+  ];
+  for (const [mutate, error] of mutations) {
+    const nodes = compact();
+    mutate(nodes);
+    assert.throws(() => checkCompactNavigation(nodes), error);
+  }
+});
+
 test('CLI defaults to no device without explicit path and target, and never discloses raw snapshot errors', async () => {
   const messages = [];
   const opts = { log: message => messages.push(message), error: message => messages.push(message) };
@@ -43,5 +74,9 @@ test('CLI defaults to no device without explicit path and target, and never disc
   assert.equal(await main([...args, '--ui'], { ...opts, snapshot() { assert.fail(); } }), 2);
   assert.equal(await main(args, { ...opts, async snapshot() { throw new Error('PRIVATE CONTENT'); } }), 1);
   assert.equal(await main(args, { ...opts, async snapshot() { return wide(); } }), 0);
+  assert.equal(await main([...args, '--compact'], { ...opts, async snapshot() { return compact(); } }), 0);
+  assert.match(messages.at(-1), /797 × 1338 px.*bottom tabs/);
+  assert.equal(await main([...args, '--compact'], { ...opts, async snapshot() { return wide(); } }), 1);
+  assert.equal(await main([...args, '--compact', '--compact'], { ...opts, snapshot() { assert.fail(); } }), 2);
   assert.doesNotMatch(messages.join('\n'), /PRIVATE/);
 });

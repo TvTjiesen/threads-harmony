@@ -532,17 +532,61 @@ test('reading never requests input focus; editing requests resize and restores t
   assert.match(paneSource, /TextArea\(\{ text: this\.draft,[\s\S]*?\.onChange\(\(value: string\) => this\.onDraft\(value\)\)\.onAppear\(\(\) => this\.focusEditor\(\)\)/);
 });
 
+function paneBuilder(name) {
+  const body = paneSource.match(new RegExp(`^  ${name}\\([^\\n]*\\) \\{([\\s\\S]*?)^  \\}`, 'm'))?.[1];
+  assert.ok(body, `missing ${name} builder`);
+  return body;
+}
+
+test('discussion distinguishes replies to the original post from replies to other participants', () => {
+  const pane = new Pane();
+  pane.rows = [{ id: 'parent', author: '@一个很长的回复对象'.repeat(10) }];
+  assert.equal(pane.replyRelation({}), '回复原帖');
+  assert.equal(pane.replyRelation({ toAuthor: '原帖作者' }), '回复原帖 · @原帖作者');
+  assert.equal(pane.replyRelation({ parentId: 'parent', toAuthor: '@明确对象' }), '回复 @明确对象');
+  assert.equal(pane.replyRelation({ parentId: 'parent' }), '回复 ' + pane.rows[0].author);
+  assert.equal(pane.replyRelation({ parentId: 'missing' }), '回复讨论中的一条回复');
+  pane.recipient = '@实际收件人';
+  pane.draft = '继续编辑的内容';
+  assert.equal(pane.replyEntryLabel(), '继续回复 @实际收件人');
+  assert.equal(pane.replyInputLabel(), '本机回复：@实际收件人');
+});
+
+// These are native view attribute contracts; Node does not measure the rendered layout.
+test('the exact row is marked visually and semantically without clipping any reply text', () => {
+  const row = paneBuilder('ReplyRow');
+  assert.match(row, /if \(row\.id === this\.focusId\) \{\s*Text\('当前定位的回复'\)[\s\S]*?timeline_on_action[\s\S]*?timeline_action/);
+  assert.match(row, /\.backgroundColor\(row\.id === this\.focusId \? \$r\('app\.color\.timeline_surface_muted'\) : Color\.Transparent\)/);
+  assert.match(row, /\.accessibilitySelected\(row\.id === this\.focusId\)/);
+  for (const expression of ['Text(row.author +', 'Text(this.replyRelation(row))', 'Text(row.body)']) {
+    const text = row.slice(row.indexOf(expression)).split(/\n\s*(?:Text\(|\}\.)/, 1)[0];
+    assert.ok(text.startsWith(expression));
+    assert.match(text, /\.width\('100%'\).*\.fontSize\('\d+fp'\)/);
+    assert.match(text, /\.wordBreak\(WordBreak\.BREAK_WORD\)/);
+    assert.doesNotMatch(text, /\.maxLines\(|\.textOverflow\(/);
+  }
+});
+
 test('discussion actions reflow without remounting the text input', () => {
   const pane = new Pane();
   assert.equal(pane.stackReplyActions(), false);
-  pane.paneWidth = 320;
-  assert.equal(pane.stackReplyActions(), true);
-  pane.paneWidth = 410;
-  assert.equal(pane.stackReplyActions(), false);
+  for (const [width, stacked] of [[320, true], [339, true], [340, false], [410, false]]) {
+    pane.paneWidth = width;
+    assert.equal(pane.stackReplyActions(), stacked, `at ${width}vp`);
+  }
   pane.largeText = true;
   assert.equal(pane.stackReplyActions(), true);
+  const editor = paneBuilder('Editor');
   assert.equal((paneSource.match(/this\.ReplyInput\(\)/g) ?? []).length, 1);
-  assert.match(paneSource, /flexBasis\(this\.stackReplyActions\(\) \? '100%' : '50%'\)/);
+  assert.match(editor, /flexBasis\(this\.stackReplyActions\(\) \? '100%' : '50%'\)/);
+  const label = editor.match(/Text\(this\.replyInputLabel\(\)\)[\s\S]*?(?=\s*Text\()/)?.[0];
+  assert.match(label, /\.wordBreak\(WordBreak\.BREAK_WORD\)/);
+  assert.doesNotMatch(label, /\.maxLines\(|\.textOverflow\(/);
+  assert.match(editor, /if \(this\.contextLine\)[\s\S]*?\.maxLines\(this\.stackReplyActions\(\) \? 3 : 2\)/);
+  for (const [builder, id] of [['ReplySubmit', 'submit'], ['LeaveDecision', 'keep'], ['LeaveDecision', 'discard']]) {
+    const action = paneBuilder(builder).split(`.id('convo-${id}')`)[1];
+    assert.match(action, /^\.constraintSize\(\{ minWidth: 48, minHeight: 48, maxWidth: '100%' \}\)\s*\.width\(this\.stackReplyActions\(\) \? '100%' : 'auto'\)/);
+  }
 });
 
 test('window resizing stabilizes the side rail and keeps the same reading anchor', () => {

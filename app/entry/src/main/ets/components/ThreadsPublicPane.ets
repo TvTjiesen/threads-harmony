@@ -91,20 +91,27 @@ export struct ThreadsPublicPane {
         .fontColor($r('app.color.timeline_text_body')).constraintSize({ minHeight: 48 }).onClick(() => this.onClose())
       Text('Threads 公开内容').width('100%').fontSize('28fp').fontWeight(FontWeight.Bold)
         .fontColor($r('app.color.timeline_text_primary'))
-      Text('官方接口 · 开发联调 · 只读。与本机帖子分开，不是「为你」或「关注中」。')
-        .width('100%').fontSize('14fp').fontColor($r('app.color.timeline_text_secondary'))
+      Column({ space: 4 }) {
+        Text('官方 API · 开发联调').fontSize('15fp').fontWeight(FontWeight.Medium)
+          .width('100%').fontColor($r('app.color.timeline_text_primary'))
+        Text('需开发机中转和 Meta 授权。这里仅查公开内容，不是本机帖子、官网网页或账号信息流。')
+          .width('100%').fontSize('14fp').fontColor($r('app.color.timeline_text_secondary'))
+          .wordBreak(WordBreak.BREAK_WORD)
+      }.id('threads-public-source').width('100%').alignItems(HorizontalAlign.Start)
+        .padding(12).backgroundColor($r('app.color.timeline_surface_muted')).borderRadius(12)
       TabSegmentButtonV2({ items: this.modes, selectedIndex: this.mode, itemMaxFontScale: 2,
-        itemMinHeight: LengthMetrics.vp(44), $selectedIndex: (value: number) => {
+        itemMinHeight: LengthMetrics.vp(48), $selectedIndex: (value: number) => {
           if (value !== this.mode) { this.mode = value; this.query = ''; this.clearResults(); }
         } }).width('100%').constraintSize({ maxWidth: 360 }).id('threads-public-mode')
       Search({ value: this.query, placeholder: this.mode === 1 ? '例如 @threads' : '输入关键词', controller: this.searchController })
         .id('threads-public-query').width('100%').constraintSize({ minHeight: 48 }).maxLength(120)
         .fontColor($r('app.color.timeline_text_body')).backgroundColor($r('app.color.timeline_surface_muted'))
+        .accessibilityText(this.mode === 1 ? '公开用户名' : '搜索公开帖子的关键词')
         .onChange((value: string) => { if (value !== this.query) { this.query = value; this.clearResults(); } })
         .onSubmit(() => { this.load(false); })
-      Button(this.busy ? '读取中…' : '读取公开帖子').id('threads-public-submit').constraintSize({ minHeight: 48 })
-        .enabled(!this.busy && this.query.trim().length > 0).backgroundColor($r('app.color.timeline_action'))
-        .fontColor($r('app.color.timeline_on_action')).onClick(() => { this.load(false); })
+      Button(this.busy ? '读取中…' : '读取公开帖子').id('threads-public-submit')
+        .buttonStyle(ButtonStyleMode.EMPHASIZED).constraintSize({ minHeight: 48, maxWidth: '100%' })
+        .enabled(!this.busy && this.query.trim().length > 0).onClick(() => { this.load(false); })
       if (this.notice) {
         Text(this.notice).id('threads-public-error').width('100%').fontSize('15fp')
           .fontColor($r('app.color.timeline_text_primary')).accessibilityLevel('yes')

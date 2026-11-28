@@ -270,7 +270,8 @@ test('timeline color resources exist in both modes and readable pairings meet 4.
     ['text_primary', 'surface'], ['text_body', 'surface'], ['text_secondary', 'surface'],
     ['text_muted', 'surface'], ['text_muted', 'background'],
     ['text_body', 'toolbar_button'], ['on_action', 'action'],
-    ['action_muted', 'surface_muted'], ['like', 'surface'],
+    ['action_muted', 'surface_muted'], ['text_primary', 'surface_muted'],
+    ['text_secondary', 'surface_muted'], ['like', 'surface'],
   ];
   for (const [mode, palette] of Object.entries({ light, dark })) {
     for (const [foreground, background] of pairs) {
@@ -319,7 +320,8 @@ test('the flat reading rows still expose follow, like, replies and bookmark acti
   assert.match(row, /if \(!inDetail\)\s*\{\s*ForEach\(this\.previewRows\(post\.id\),[\s\S]*?this\.SummaryEntry\(post, surface, reply\)[\s\S]*?=> reply\.id\)/,
     'replace only the summary row and tap handler when the latest reply ID changes');
   const summary = builder(timelineSource, 'SummaryEntry');
-  assert.match(summary, /Text\(reply\.author \+ '：' \+ reply\.body\)/);
+  assert.match(summary, /Text\(reply\.author \+ ' · 回复'\)/);
+  assert.match(summary, /Text\(reply\.body\)[\s\S]*?\.wordBreak\(WordBreak\.BREAK_WORD\)\.maxLines\(this\.toolbarInList\(\) \? 3 : 2\)/);
   assert.match(summary, /\.id\(this\.discussionControlId\(surface, 'summary', post\.id\)\)[^{}]*?\.onClick\(\(\) => this\.openPost\(post, reply\.id, this\.discussionControlId\(surface, 'summary', post\.id\)\)\)/,
     'the summary opens the specific reply shown on that post and identifies its return control');
   const actions = builder(timelineSource, 'PostActions');

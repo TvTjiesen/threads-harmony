@@ -1600,7 +1600,7 @@ struct Timeline {
   FollowAction(post: MockPost) {
     Button(this.followedIds.includes(post.id) ? '已关注' : '关注')
       .id('follow-' + post.id).buttonStyle(ButtonStyleMode.TEXTUAL)
-      .constraintSize({ minWidth: 48, minHeight: 44 }).padding({ left: 6, right: 6 })
+      .constraintSize({ minWidth: 48, minHeight: 48 }).padding({ left: 6, right: 6 })
       .fontSize(13).fontColor($r('app.color.timeline_text_secondary'))
       .accessibilitySelected(this.followedIds.includes(post.id))
       .enabled(this.libraryReady && !this.libraryBusy).onClick(() => { this.toggleFollow(post.id); })
@@ -1621,7 +1621,7 @@ struct Timeline {
           }
           Text(String(post.likes + (this.likedIds.includes(post.id) ? 1 : 0))).fontSize(12).fontColor($r('app.color.timeline_text_secondary'))
         }
-      }.id('like-' + post.id).buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minHeight: 44, minWidth: 48 })
+      }.id('like-' + post.id).buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minHeight: 48, minWidth: 48 })
         .padding({ left: 0, right: 10 }).accessibilityText(this.likedIds.includes(post.id) ? '取消点赞' : '点赞')
         .accessibilitySelected(this.likedIds.includes(post.id)).enabled(this.libraryReady && !this.libraryBusy)
         .onClick(() => { this.toggleLike(post.id); })
@@ -1632,7 +1632,7 @@ struct Timeline {
             Text(String(this.replyCount(post))).fontSize(12).fontColor($r('app.color.timeline_text_secondary'))
           }
         }.id(this.discussionControlId(surface, 'replies', post.id))
-          .constraintSize({ minWidth: 48, minHeight: 44 }).buttonStyle(ButtonStyleMode.TEXTUAL)
+          .constraintSize({ minWidth: 48, minHeight: 48 }).buttonStyle(ButtonStyleMode.TEXTUAL)
           .padding({ left: 8, right: 10 }).accessibilityText('查看' + post.name + '的帖子详情，' + this.replyCount(post) + ' 条回复')
           .onClick(() => this.openPost(post, '', this.discussionControlId(surface, 'replies', post.id)))
       }
@@ -1640,12 +1640,12 @@ struct Timeline {
       Button({ type: ButtonType.Circle }) {
         SymbolGlyph(this.savedIds.includes(post.id) ? $r('sys.symbol.bookmark_fill') : $r('sys.symbol.bookmark'))
           .fontSize(17).fontColor([$r('app.color.timeline_text_secondary')])
-      }.id('save-' + post.id).width(44).height(44).buttonStyle(ButtonStyleMode.TEXTUAL)
+      }.id('save-' + post.id).width(48).height(48).buttonStyle(ButtonStyleMode.TEXTUAL)
         .accessibilityText(this.savedIds.includes(post.id) ? '已收藏' : '收藏').accessibilitySelected(this.savedIds.includes(post.id))
         .enabled(this.libraryReady && !this.libraryBusy).onClick(() => { this.toggleSaved(post); })
       Button({ type: ButtonType.Circle }) {
         Text('···').fontSize('20vp').fontColor($r('app.color.timeline_text_secondary')).accessibilityLevel('no')
-      }.id('post-menu-' + post.id).width(44).height(44).buttonStyle(ButtonStyleMode.TEXTUAL)
+      }.id('post-menu-' + post.id).width(48).height(48).buttonStyle(ButtonStyleMode.TEXTUAL)
         .accessibilityText('帖子操作')
         .enabled(!this.libraryBusy && (!inDetail || (!this.replyExpanded && !this.replyExitPending && !this.confirmingDelete)))
         .bindMenu(this.PostMenu(post))
@@ -1663,9 +1663,13 @@ struct Timeline {
               .backgroundColor($r('app.color.timeline_surface_muted')).fontColor($r('app.color.timeline_text_secondary'))
               .borderRadius(11).textAlign(TextAlign.Center).accessibilityLevel('no')
           }.width(36)
-          Text(reply.author + '：' + reply.body)
-            .fontSize(13).fontColor($r('app.color.timeline_text_secondary')).layoutWeight(1)
-            .maxLines(this.toolbarInList() ? 3 : 2).textOverflow({ overflow: TextOverflow.Ellipsis })
+          Column({ space: 2 }) {
+            Text(reply.author + ' · 回复').fontSize(12).fontWeight(FontWeight.Medium)
+              .width('100%').fontColor($r('app.color.timeline_text_primary')).wordBreak(WordBreak.BREAK_WORD)
+            Text(reply.body).fontSize(13).fontColor($r('app.color.timeline_text_secondary')).width('100%')
+              .wordBreak(WordBreak.BREAK_WORD).maxLines(this.toolbarInList() ? 3 : 2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start).accessibilityLevel('no-hide-descendants')
         }.width('100%')
       }.width('100%').constraintSize({ minHeight: 48 }).padding({ top: 4, bottom: 4, left: 0, right: 0 })
         .buttonStyle(ButtonStyleMode.TEXTUAL).accessibilityGroup(true)
@@ -1695,7 +1699,8 @@ struct Timeline {
                 Text(post.local ? this.identity.name : post.name).fontSize(16).fontWeight(FontWeight.Bold)
                   .fontColor($r('app.color.timeline_text_primary'))
               }
-              Text(post.handle + ' · ' + post.time).fontSize(12).fontColor($r('app.color.timeline_text_secondary'))
+              Text(post.handle + ' · ' + post.time).fontSize(12).width('100%')
+                .fontColor($r('app.color.timeline_text_secondary')).wordBreak(WordBreak.BREAK_WORD)
             }.alignItems(HorizontalAlign.Start).layoutWeight(1)
             if (!post.local && this.fontScale < LARGE_TEXT_SCALE && this.viewportWidth >= 360) { this.FollowAction(post) }
           }.width('100%')
@@ -1827,8 +1832,14 @@ struct Timeline {
       this.ComposerHeading(true)
       Scroll() {
         Column({ space: 14 }) {
-          Text('只保存在本机，不会发送到 Threads，也不会更改已保存的草稿。')
-            .fontSize(13).fontColor($r('app.color.timeline_text_secondary'))
+          Column({ space: 4 }) {
+            Text('确认后加入本机时间线').fontSize(15).fontWeight(FontWeight.Medium)
+              .width('100%').fontColor($r('app.color.timeline_text_primary'))
+            Text('只保存在本机，不会发送到 Threads，也不会更改已保存的草稿。')
+              .width('100%').fontSize(13).wordBreak(WordBreak.BREAK_WORD)
+              .fontColor($r('app.color.timeline_text_secondary'))
+          }.id('composer-preview-scope').width('100%').alignItems(HorizontalAlign.Start)
+            .padding(12).backgroundColor($r('app.color.timeline_surface_muted')).borderRadius(12)
           Row({ space: 10 }) {
             Text(this.identity.name.substring(0, 1)).width(36).height(36).fontSize('15vp')
               .fontWeight(FontWeight.Medium).textAlign(TextAlign.Center).borderRadius(18)
@@ -1899,9 +1910,10 @@ struct Timeline {
           .constraintSize({ minHeight: 48 }).fontColor($r('app.color.timeline_text_body'))
           .enabled(this.canChangeDraftPhotos()).onClick(() => this.removeDraftVideo())
       } else {
-        Text(this.draftPhotoKeys.length > 0 ? '图片 ' + this.draftPhotoKeys.length + ' / ' + MAX_POST_PHOTOS :
+        Text(this.draftPhotoKeys.length > 0 ? '已添加 ' + this.draftPhotoKeys.length + ' / ' + MAX_POST_PHOTOS + ' 张图片' :
           '最多四张图片，或一段本机 MP4（60 秒、64 MiB 以内）。')
-          .id('draft-photo-count').fontSize(13).fontColor($r('app.color.timeline_text_secondary'))
+          .id('draft-photo-count').width('100%').fontSize(13).wordBreak(WordBreak.BREAK_WORD)
+          .fontColor($r('app.color.timeline_text_secondary'))
         Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6) } }) {
           Button(this.photoPicking ? '正在导入…' : this.draftPhotoKeys.length > 0 ? '添加图片' : '从相册选图')
             .id('draft-photo-pick').buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minHeight: 48 })
@@ -1978,7 +1990,8 @@ struct Timeline {
       Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End, space: { main: LengthMetrics.vp(10), cross: LengthMetrics.vp(4) } }) {
         Button(this.postDraftBusy ? '正在写入…' : '保存草稿').id('composer-save')
           .buttonStyle(ButtonStyleMode.NORMAL).constraintSize({ minHeight: 48, maxWidth: '100%' })
-          .width(this.stackedComposerActions() ? '100%' : 'auto').padding({ left: 12, right: 12 })
+          .labelStyle({ maxLines: 2 }).width(this.stackedComposerActions() ? '100%' : 'auto')
+          .padding({ left: 12, right: 12 })
           .enabled(this.canSavePostDraft()).onClick(() => { this.savePostDraft(false); })
         Button(this.draftParts.length > 1 ? '预览整串' : '预览帖子').id('thread-preview')
           .buttonStyle(ButtonStyleMode.EMPHASIZED).constraintSize({ minHeight: 48, maxWidth: '100%' })

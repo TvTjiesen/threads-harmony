@@ -1,4 +1,4 @@
-import { LengthMetrics, SegmentButtonV2Items, TabSegmentButtonV2 } from '@kit.ArkUI';
+import { ColorMetrics, LengthMetrics, SegmentButtonV2Items, TabSegmentButtonV2 } from '@kit.ArkUI';
 import {
   emptyIdentity, IDENTITY_BIO_LIMIT, IDENTITY_NAME_LIMIT, identityLength, LocalIdentity, normalizeIdentity
 } from '../model/LocalIdentity';
@@ -25,6 +25,15 @@ export struct LibraryHub {
   onWeb: () => void = (): void => {};
   onBrowse?: () => void;
   onRetryRead?: () => void;
+  @StorageProp('timelineFontScale') private fontScale: number = 1;
+
+  private focusCurrentMode(): void {
+    try {
+      this.getUIContext().getFocusController().requestFocus(`library-mode-${this.mode}`);
+    } catch (_error) {
+      // The profile tab may no longer be visible.
+    }
+  }
 
   private emptyTitle(): string {
     switch (this.mode) {
@@ -57,33 +66,36 @@ export struct LibraryHub {
   @Builder
   Profile() {
     Column({ space: 10 }) {
-      Text('我的').fontSize('15fp').fontWeight(FontWeight.Medium).fontColor($r('app.color.timeline_text_secondary'))
-      Row({ space: 16 }) {
-        Column({ space: 3 }) {
-          Text(this.identity.name).id('library-identity-name').width('100%').fontSize('30fp')
+      Column({ space: 8 }) {
+        Text('我的').width('100%').fontSize('14fp').fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.timeline_text_secondary'))
+        Row({ space: 12 }) {
+          Text(this.identity.name).id('library-identity-name').layoutWeight(1).fontSize('30fp')
             .fontWeight(FontWeight.Bold).fontColor($r('app.color.timeline_text_primary')).wordBreak(WordBreak.BREAK_WORD)
-          Text('本机资料').fontSize('14fp').fontColor($r('app.color.timeline_text_secondary'))
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        Stack() {
-          SymbolGlyph($r('sys.symbol.person_fill')).fontSize('28vp')
-            .fontColor([$r('app.color.timeline_on_action')]).accessibilityLevel('no')
-        }.width(56).height(56).borderRadius(28).backgroundColor($r('app.color.timeline_action'))
-          .accessibilityLevel('no')
-      }.width('100%').alignItems(VerticalAlign.Top)
-      Text(this.identity.bio.length > 0 ? this.identity.bio : '还没有简介，可在「编辑资料」添加')
-        .id('library-identity-bio').width('100%').fontSize('16fp').wordBreak(WordBreak.BREAK_WORD)
-        .fontColor(this.identity.bio.length > 0 ? $r('app.color.timeline_text_body') : $r('app.color.timeline_text_secondary'))
-      Text('只保存在这台设备，不会同步到 Threads 账号。').width('100%').fontSize('13fp')
-        .fontColor($r('app.color.timeline_text_secondary'))
+          if (this.fontScale < 1.4) {
+            Stack() {
+              SymbolGlyph($r('sys.symbol.person_fill')).fontSize('28vp')
+                .fontColor([$r('app.color.timeline_on_action')]).accessibilityLevel('no')
+            }.width(52).height(52).borderRadius(26).backgroundColor($r('app.color.timeline_action'))
+              .accessibilityLevel('no')
+          }
+        }.width('100%').alignItems(VerticalAlign.Top)
+        Text(this.identity.bio.length > 0 ? this.identity.bio : '还没有简介，可在「编辑资料」添加')
+          .id('library-identity-bio').width('100%').fontSize('16fp').wordBreak(WordBreak.BREAK_WORD)
+          .fontColor(this.identity.bio.length > 0 ? $r('app.color.timeline_text_body') : $r('app.color.timeline_text_secondary'))
+        Text('只保存在这台设备，不会同步到 Threads 账号。').width('100%').fontSize('13fp')
+          .fontColor($r('app.color.timeline_text_secondary'))
+      }.width('100%').alignItems(HorizontalAlign.Start).padding(14).borderRadius(16)
+        .backgroundColor($r('app.color.timeline_surface'))
       Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
         Button('编辑资料', { type: ButtonType.Normal })
-          .id('library-edit').flexGrow(1).constraintSize({ minHeight: 48 })
+          .id('library-edit').width(this.fontScale >= 1.4 ? '100%' : '45%').flexGrow(1).constraintSize({ minHeight: 48 })
           .padding({ left: 14, right: 14, top: 8, bottom: 8 }).borderRadius(10)
           .fontSize('15fp').fontWeight(FontWeight.Medium).fontColor($r('app.color.timeline_text_primary'))
           .backgroundColor(Color.Transparent).border({ width: 1, color: $r('app.color.timeline_text_secondary') })
           .enabled(!this.busy).onClick(() => this.onEdit())
         Button('写帖草稿', { type: ButtonType.Normal })
-          .id('library-compose').flexGrow(1).constraintSize({ minHeight: 48 })
+          .id('library-compose').width(this.fontScale >= 1.4 ? '100%' : '45%').flexGrow(1).constraintSize({ minHeight: 48 })
           .padding({ left: 14, right: 14, top: 8, bottom: 8 }).borderRadius(10)
           .fontSize('15fp').fontWeight(FontWeight.Medium).fontColor($r('app.color.timeline_on_action'))
           .backgroundColor($r('app.color.timeline_action')).enabled(!this.busy).onClick(() => this.onCompose())
@@ -92,9 +104,11 @@ export struct LibraryHub {
         Button('设置', { type: ButtonType.Normal }).id('library-settings').buttonStyle(ButtonStyleMode.TEXTUAL)
           .constraintSize({ minWidth: 48, minHeight: 48 }).padding({ left: 8, right: 8, top: 8, bottom: 8 })
           .fontSize('14fp').fontColor($r('app.color.timeline_text_body')).onClick(() => this.onSettings())
-        Button('打开 Threads 网页', { type: ButtonType.Normal }).id('library-web').buttonStyle(ButtonStyleMode.TEXTUAL)
-          .constraintSize({ minWidth: 48, minHeight: 48 }).padding({ left: 8, right: 8, top: 8, bottom: 8 })
-          .fontSize('14fp').fontColor($r('app.color.timeline_text_body')).onClick(() => this.onWeb())
+        Button({ type: ButtonType.Normal }) {
+          Text('打开 Threads 网页').fontSize('14fp').wordBreak(WordBreak.BREAK_WORD)
+            .fontColor($r('app.color.timeline_text_body')).accessibilityLevel('no')
+        }.id('library-web').buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minWidth: 48, minHeight: 48, maxWidth: '100%' })
+          .padding(8).accessibilityText('打开 Threads 网页').onClick(() => this.onWeb())
       }.width('100%')
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
@@ -111,56 +125,67 @@ export struct LibraryHub {
         Divider().strokeWidth(2)
           .color(this.mode === value ? $r('app.color.timeline_action') : $r('app.color.timeline_border'))
       }.width('100%')
-    }.id(`library-mode-${value}`).layoutWeight(1).constraintSize({ minWidth: 48, minHeight: 48 })
-      .padding(0).borderRadius(0).backgroundColor(Color.Transparent)
+    }.id(`library-mode-${value}`).width(this.fontScale >= 1.4 ? '50%' : '25%')
+      .constraintSize({ minWidth: 48, minHeight: 48 }).padding(0).borderRadius(8)
+      .backgroundColor(this.mode === value ? $r('app.color.timeline_surface_muted') : Color.Transparent)
+      .focusBox({ margin: LengthMetrics.vp(-2), strokeColor: ColorMetrics.resourceColor($r('app.color.timeline_text_primary')),
+        strokeWidth: LengthMetrics.vp(2) })
       .accessibilityText(label).accessibilitySelected(this.mode === value)
-      .onClick(() => this.onMode(value))
+      .onClick(() => { if (this.mode !== value) { this.onMode(value); } })
   }
 
   @Builder
   Status() {
     if (this.busy || this.message.length > 0 || this.onRetryRead !== undefined) {
       Column({ space: 6 }) {
-        Text(this.busy ? '正在处理本机内容…' : this.message || '暂时无法读取本机内容。')
-          .id('library-status').width('100%').fontSize('14fp')
-          .fontColor($r('app.color.timeline_text_primary')).accessibilityLevel('yes')
+        Text(this.busy ? '正在处理本机内容…' : this.onRetryRead !== undefined ? '暂时无法读取本机内容' : this.message)
+          .id('library-status').width('100%').fontSize('15fp').fontWeight(FontWeight.Medium)
+          .wordBreak(WordBreak.BREAK_WORD).fontColor($r('app.color.timeline_text_primary')).accessibilityLevel('yes')
         if (!this.busy && this.onRetryRead !== undefined) {
+          if (this.message.length > 0) {
+            Text(this.message).width('100%').fontSize('14fp').wordBreak(WordBreak.BREAK_WORD)
+              .fontColor($r('app.color.timeline_text_secondary'))
+          }
           Button('重试读取').id('library-retry-read').buttonStyle(ButtonStyleMode.TEXTUAL)
-            .constraintSize({ minHeight: 48 }).fontColor($r('app.color.timeline_text_primary'))
-            .onClick(() => { this.onRetryRead?.(); })
+            .constraintSize({ minHeight: 48 }).fontSize('15fp').fontColor($r('app.color.timeline_text_primary'))
+            .onClick(() => { this.focusCurrentMode(); this.onRetryRead?.(); })
         }
-      }.width('100%').alignItems(HorizontalAlign.Start).padding(12).borderRadius(12)
+      }.width('100%').alignItems(HorizontalAlign.Start).padding(14).borderRadius(14)
         .backgroundColor($r('app.color.timeline_surface_muted'))
     }
   }
 
   @Builder
   EmptyLibrary() {
-    Column({ space: 6 }) {
-      Text(this.emptyTitle()).width('100%').fontSize('17fp').fontWeight(FontWeight.Bold)
+    Column({ space: 8 }) {
+      Text(this.emptyTitle()).width('100%').fontSize('18fp').fontWeight(FontWeight.Bold)
         .fontColor($r('app.color.timeline_text_primary'))
       Text(this.emptyDetail()).width('100%').fontSize('14fp').fontColor($r('app.color.timeline_text_secondary'))
       if (this.mode === 0 && this.mediaMode !== 0) {
         Button('查看全部帖子').id('library-empty-all-posts').buttonStyle(ButtonStyleMode.TEXTUAL)
-          .constraintSize({ minHeight: 48 }).fontColor($r('app.color.timeline_text_primary'))
-          .onClick(() => { this.onMediaMode(0); })
+          .constraintSize({ minHeight: 48 }).fontSize('15fp').fontColor($r('app.color.timeline_text_primary'))
+          .onClick(() => { this.focusCurrentMode(); this.onMediaMode(0); })
       } else if (this.mode === 0) {
         Button('写帖草稿').id('library-empty-compose').buttonStyle(ButtonStyleMode.TEXTUAL)
-          .constraintSize({ minHeight: 48 }).fontColor($r('app.color.timeline_text_primary'))
+          .constraintSize({ minHeight: 48 }).fontSize('15fp').fontColor($r('app.color.timeline_text_primary'))
           .onClick(() => this.onCompose())
       } else if (this.onBrowse !== undefined) {
         Button('去首页看看').id('library-empty-browse').buttonStyle(ButtonStyleMode.TEXTUAL)
-          .constraintSize({ minHeight: 48 }).fontColor($r('app.color.timeline_text_primary'))
+          .constraintSize({ minHeight: 48 }).fontSize('15fp').fontColor($r('app.color.timeline_text_primary'))
           .onClick(() => { this.onBrowse?.(); })
       }
-    }.id('library-empty').width('100%').alignItems(HorizontalAlign.Start).padding({ top: 12, bottom: 16 })
+    }.id('library-empty').width('100%').alignItems(HorizontalAlign.Start).padding(14).borderRadius(14)
+      .backgroundColor($r('app.color.timeline_surface'))
   }
 
   build() {
     Scroll() {
       Column({ space: 12 }) {
         this.Profile()
-        Row() {
+        Divider().strokeWidth(0.5).color($r('app.color.timeline_border'))
+        Text('我的内容').width('100%').fontSize('20fp').fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.timeline_text_primary'))
+        Flex({ wrap: FlexWrap.Wrap }) {
           this.ModeButton(0, '帖子')
           this.ModeButton(1, '收藏')
           this.ModeButton(2, '点赞')
@@ -169,7 +194,7 @@ export struct LibraryHub {
         if (this.mode === 0) {
           TabSegmentButtonV2({ items: this.mediaFilters, itemMaxFontScale: 2, selectedIndex: this.mediaMode,
             itemMinHeight: LengthMetrics.vp(48), $selectedIndex: (value: number) => this.onMediaMode(value) })
-            .id('library-media-filter').width('100%').constraintSize({ maxWidth: 388 })
+            .id('library-media-filter').width('100%').constraintSize({ maxWidth: this.fontScale >= 1.4 ? PROFILE_MAX_WIDTH : 388 })
         }
         this.Status()
         if (this.hasItems) {
@@ -200,7 +225,8 @@ export struct IdentityEditor {
 
   private fieldCount(value: string, limit: number): string {
     const count = identityLength(value);
-    return count < 0 ? `最多 ${limit} 个字符` : `${count} / ${limit}`;
+    if (count < 0) { return `最多 ${limit} 个字符`; }
+    return count > limit ? `${count} / ${limit} 个字符 · 超出 ${count - limit} 个` : `${count} / ${limit} 个字符`;
   }
 
   private nameError(): string {
@@ -222,10 +248,8 @@ export struct IdentityEditor {
 
   private focusBio(event: SubmitEvent): void {
     if (this.busy) { return; }
-    if (this.nameError().length > 0) {
-      event.keepEditableState();
-      return;
-    }
+    event.keepEditableState();
+    if (this.nameError().length > 0) { return; }
     try {
       this.getUIContext().getFocusController().requestFocus('identity-bio-input');
     } catch (_error) {
@@ -259,6 +283,8 @@ export struct IdentityEditor {
             .padding({ left: 14, right: 14, top: 10, bottom: 10 }).borderRadius(12)
             .fontColor($r('app.color.timeline_text_primary')).placeholderColor($r('app.color.timeline_text_secondary'))
             .caretColor($r('app.color.timeline_text_primary')).backgroundColor($r('app.color.timeline_surface_muted'))
+            .focusBox({ margin: LengthMetrics.vp(-2),
+              strokeColor: ColorMetrics.resourceColor($r('app.color.timeline_text_primary')), strokeWidth: LengthMetrics.vp(2) })
             .accessibilityText('名称，必填').accessibilityDescription(this.nameError() || `最多 ${IDENTITY_NAME_LIMIT} 个字符`)
             .enterKeyType(EnterKeyType.Next).onSubmit((_key: EnterKeyType, event: SubmitEvent) => { this.focusBio(event); })
             .enabled(!this.busy).onChange((value: string) => this.onName(value))
@@ -276,6 +302,8 @@ export struct IdentityEditor {
             .padding({ left: 14, right: 14, top: 10, bottom: 10 }).borderRadius(12)
             .fontColor($r('app.color.timeline_text_primary')).placeholderColor($r('app.color.timeline_text_secondary'))
             .caretColor($r('app.color.timeline_text_primary')).backgroundColor($r('app.color.timeline_surface_muted'))
+            .focusBox({ margin: LengthMetrics.vp(-2),
+              strokeColor: ColorMetrics.resourceColor($r('app.color.timeline_text_primary')), strokeWidth: LengthMetrics.vp(2) })
             .accessibilityText('简介，选填').accessibilityDescription(this.bioError() || `最多 ${IDENTITY_BIO_LIMIT} 个字符`)
             .enabled(!this.busy).onChange((value: string) => this.onBio(value))
           Text(this.fieldCount(this.cleanBio(), IDENTITY_BIO_LIMIT)).width('100%').fontSize('13fp')

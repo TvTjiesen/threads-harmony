@@ -107,6 +107,7 @@ export struct ThreadPartPicker {
       if (this.count > 1) {
         this.EditActions()
       }
-    }.id('thread-parts').width('100%').alignItems(HorizontalAlign.Start)
+    }.id('thread-parts').width('100%').alignItems(HorizontalAlign.Start).padding(4)
+      .backgroundColor($r('app.color.timeline_surface_muted')).borderRadius(12)
   }
 }

@@ -16,6 +16,7 @@ export struct LibraryHub {
   onMediaMode: (value: number) => void = (_value: number): void => {};
   @Prop hasItems: boolean = false;
   @Prop busy: boolean = false;
+  @Prop canRetryRead: boolean = false;
   @Prop message: string = '';
   @BuilderParam items: () => void;
   onMode: (value: number) => void = (_value: number): void => {};
@@ -136,12 +137,12 @@ export struct LibraryHub {
 
   @Builder
   Status() {
-    if (this.busy || this.message.length > 0 || this.onRetryRead !== undefined) {
+    if (this.busy || this.message.length > 0 || this.canRetryRead) {
       Column({ space: 6 }) {
-        Text(this.busy ? '正在处理本机内容…' : this.onRetryRead !== undefined ? '暂时无法读取本机内容' : this.message)
+        Text(this.busy ? '正在处理本机内容…' : this.canRetryRead ? '暂时无法读取本机内容' : this.message)
           .id('library-status').width('100%').fontSize('15fp').fontWeight(FontWeight.Medium)
           .wordBreak(WordBreak.BREAK_WORD).fontColor($r('app.color.timeline_text_primary')).accessibilityLevel('yes')
-        if (!this.busy && this.onRetryRead !== undefined) {
+        if (!this.busy && this.canRetryRead) {
           if (this.message.length > 0) {
             Text(this.message).width('100%').fontSize('14fp').wordBreak(WordBreak.BREAK_WORD)
               .fontColor($r('app.color.timeline_text_secondary'))
@@ -202,7 +203,7 @@ export struct LibraryHub {
             Text(this.managementDetail()).width('100%').fontSize('14fp').fontColor($r('app.color.timeline_text_secondary'))
             this.items()
           }.width('100%').alignItems(HorizontalAlign.Start)
-        } else if (!this.busy && this.onRetryRead === undefined) {
+        } else if (!this.busy && !this.canRetryRead) {
           this.EmptyLibrary()
         }
       }.width('100%').constraintSize({ maxWidth: PROFILE_MAX_WIDTH }).alignItems(HorizontalAlign.Start)

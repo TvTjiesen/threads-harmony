@@ -72,8 +72,29 @@ test('Discovery keeps native search and recovery targets wired to their stable I
   assert.match(discovery, /\.id\('discovery-public-threads'\)/);
 });
 
-test('Library keeps read/busy states distinct from empty and keeps the selected tab focusable', () => {
-  assert.match(library, /if \(this\.hasItems\)[\s\S]*?else if \(!this\.busy && this\.onRetryRead === undefined\)\s*\{\s*this\.EmptyLibrary\(\)/);
+test('Library updates retry and empty UI when the read state changes after mount', () => {
+  assert.match(library, /@Prop canRetryRead: boolean = false;/);
+  const retry = library.match(/if \(([^\n]+)\) \{\s+if \(this\.message\.length > 0\) \{[\s\S]*?\.id\('library-retry-read'\)/);
+  const empty = library.match(/else if \(([^\n]+)\) \{\s*this\.EmptyLibrary\(\)/);
+  assert.ok(retry && empty);
+  const readView = new Function(`return [${retry[1]}, ${empty[1]}]`);
+  const timeline = readFileSync(new URL('../app/entry/src/main/ets/pages/Timeline.ets', import.meta.url), 'utf8');
+  const binding = timeline.match(/LibraryHub\(\{[^]*?canRetryRead: ([^\n]+),\s*onRetryRead: \(\) => \{ this\.loadLibrary\(\); \}/);
+  assert.ok(binding, 'Timeline should pass retry state separately from the callback');
+  const canRetryRead = new Function(`return ${binding[1]}`);
+  const pane = {};
+  const render = (libraryLoading, libraryReady) => {
+    Object.assign(pane, { busy: libraryLoading, canRetryRead: canRetryRead.call({ libraryLoading, libraryReady }) });
+    return readView.call(pane);
+  };
+  assert.deepEqual(render(true, false), [false, false]); // Initial load.
+  assert.deepEqual(render(false, false), [true, false]); // Failure.
+  assert.deepEqual(render(true, false), [false, false]); // Retrying.
+  assert.deepEqual(render(false, true), [false, true]); // Successful read with no items.
+  assert.match(library, /if \(this\.hasItems\)[\s\S]*?else if \([^\n]+\) \{\s*this\.EmptyLibrary\(\)/);
+});
+
+test('Library moves focus to the selected tab before recovery removes its action', () => {
   assert.match(library, /\.id\('library-retry-read'\)[\s\S]*?this\.focusCurrentMode\(\); this\.onRetryRead\?\.\(\)/);
   assert.match(library, /\.id\('library-empty-all-posts'\)[\s\S]*?this\.focusCurrentMode\(\); this\.onMediaMode\(0\)/);
   assert.match(library, /\.id\(`library-mode-\$\{value\}`\)\.width\(this\.fontScale >= 1\.4 \? '50%' : '25%'\)/);

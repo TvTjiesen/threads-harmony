@@ -20,6 +20,8 @@
 
 [本轮同机前后实拍](docs/screenshots/native-ui-consolidation.jpg)与[15 项逐条验收](docs/native-ui-consolidation.md)记录了首页、讨论、写帖及其余界面的改动。设备验收候选把回复摘要改为原生按钮，给作者和正文入口补充按钮语义，搜索结果可用独立按钮清除；单双栏按扣除边距后的实际内容宽度计算。原生图集仍只装载当前页及相邻页的图片，视频退后台不自动续播。见[设备与官网验收](docs/device-readiness.md)、[性能采样](docs/device-performance.md)、[测试矩阵](TEST-MATRIX.md)和[完整产品路线](docs/product-roadmap.md)。
 
+[媒体覆盖升级实测](docs/media-ui-validation.md)记录了两段草稿的两图图序、实际视频播放和进度拖动；本轮也修正了个人页加载、可重试错误和正常空态之间的状态切换。
+
 本机资料、帖子、点赞、关注、收藏、已添加的回复和隐藏记录可在同一安装重启后恢复。未提交的回复不会持久化。本机内容不联网，也不会写入 Threads 账号。
 
 **真实 Threads** 有独立 ArkWeb 官方站点入口；「搜索 → Threads 公开内容 · 开发联调」另提供官方接口的只读关键词搜索和公开用户名查询，用于开发验证。没有原生账号首页、关注流、登录同步或真实发帖；公开结果与本机帖子不混存。授权凭据只留在开发主机。见[联调说明](docs/threads-public-reader.md)与[测试矩阵](TEST-MATRIX.md)。

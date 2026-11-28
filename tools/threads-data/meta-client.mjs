@@ -51,7 +51,7 @@ function discardBody(body) {
   }
 }
 
-async function readJson(response, signal) {
+export async function readGraphJson(response, signal) {
   const body = response.body;
   const length = response.headers.get('content-length');
   if (length !== null && /^[0-9]+$/.test(length) && Number(length) > MAX_BODY_BYTES) {
@@ -168,7 +168,7 @@ export function createThreadsClient({ token, fetchImpl = globalThis.fetch } = {}
       }
       let payload;
       try {
-        payload = await readJson(response, controller.signal);
+        payload = await readGraphJson(response, controller.signal);
       } catch {
         throw new ThreadsDataError(graphError(status));
       }

@@ -1,4 +1,5 @@
-import { createServer } from 'node:http';
+import * as http from 'node:http';
+import { checkThreadsAccess, checkThreadsNetwork, parseRelayArgs } from './relay-check.mjs';
 import { pathToFileURL } from 'node:url';
 import { createThreadsClient } from './meta-client.mjs';
 
@@ -118,7 +119,7 @@ export async function startDevRelay({ client, port = PORT, maxConcurrent = 2, up
     }
   }
 
-  const server = createServer({
+  const server = http.createServer({
     maxHeaderSize: 12 * 1024,
     headersTimeout: 5000,
     requestTimeout: 5000,
@@ -145,18 +146,35 @@ export async function startDevRelay({ client, port = PORT, maxConcurrent = 2, up
 
 const direct = import.meta.main ?? (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url);
 if (direct) {
-  const args = process.argv.slice(2);
-  const port = args.length === 0 ? PORT :
-    args.length === 2 && args[0] === '--port' && /^[1-9][0-9]{0,4}$/.test(args[1]) ? Number(args[1]) : 0;
-  if (port < 1 || port > 65535) {
-    console.error('Usage: node tools/threads-data/dev-relay.mjs [--port PORT]');
-    process.exitCode = 1;
+  const options = parseRelayArgs(process.argv.slice(2));
+  if (!options) {
+    console.error('Usage: node tools/threads-data/dev-relay.mjs [--port PORT | --check-network | --check-access] [--proxy http://127.0.0.1:PORT]');
+    process.exitCode = 2;
+  } else if (options.proxy && typeof http.setGlobalProxyFromEnv !== 'function') {
+    console.error('This Node.js runtime lacks built-in fetch proxy support. Use current Node.js 24 LTS.');
+    process.exitCode = 2;
   } else {
     try {
-      await startDevRelay({ port, client: createThreadsClient({ token: process.env.THREADS_ACCESS_TOKEN }) });
-      console.log(`Threads development relay listening at http://${HOST}:${port}`);
+      if (options.proxy) {
+        http.setGlobalProxyFromEnv({ HTTPS_PROXY: options.proxy, NO_PROXY: '127.0.0.1,localhost' });
+      }
+      if (options.mode === 'check-network') {
+        const status = await checkThreadsNetwork();
+        console.log(JSON.stringify(status));
+        process.exitCode = status.reachable ? 0 : 1;
+      } else {
+        const client = createThreadsClient({ token: process.env.THREADS_ACCESS_TOKEN });
+        if (options.mode === 'check-access') {
+          const checks = await checkThreadsAccess(client);
+          console.log(JSON.stringify(checks));
+          process.exitCode = checks.every(check => check.ok) ? 0 : 1;
+        } else {
+          await startDevRelay({ port: options.port, client });
+          console.log(`Threads development relay listening at http://${HOST}:${options.port}`);
+        }
+      }
     } catch {
-      console.error('Unable to start the Threads development relay.');
+      console.error('Unable to initialize the Threads development relay.');
       process.exitCode = 1;
     }
   }

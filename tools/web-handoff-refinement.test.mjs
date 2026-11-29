@@ -42,16 +42,17 @@ function chain(methods = {}, fallback) {
 function fixture(launch = async () => {}) {
   const webEvents = new Map();
   const buttons = new Map();
-  const watchdogs = new Set();
+  const watchdogs = new Map();
   const loads = [];
   const opened = [];
+  let stops = 0;
   let nextTimer = 0;
   const Index = vm.runInNewContext(script, {
     url: { URL: { parseURL: value => new URL(value) } },
-    webview: { WebviewController: class { loadUrl(value) { loads.push(value); } } },
+    webview: { WebviewController: class { loadUrl(value) { loads.push(value); } stop() { stops++; } } },
     preferences: { getPreferencesSync: () => ({ getSync: (_key, fallback) => fallback }) },
     getContext: page => page,
-    setTimeout: () => { watchdogs.add(++nextTimer); return nextTimer; },
+    setTimeout: callback => { watchdogs.set(++nextTimer, callback); return nextTimer; },
     clearTimeout: id => { watchdogs.delete(id); },
     Divider: () => chain(),
     LoadingProgress: () => chain(),
@@ -84,6 +85,12 @@ function fixture(launch = async () => {}) {
   fire('onPageEnd', { url: home });
   return {
     page, loads, opened, watchdogs, fire, render,
+    expireWatchdog() {
+      assert.equal(watchdogs.size, 1);
+      [...watchdogs.values()][0]();
+      assert.equal(stops, 1);
+      assert.equal(watchdogs.size, 0);
+    },
     visit(target) {
       assert.equal(fire('onLoadIntercept', { data: request(target) }), false);
       fire('onPageBegin', { url: target });
@@ -139,11 +146,69 @@ test('private or blocked navigation without an eligible current public path hand
   assert.deepEqual(privatePage.opened, [[home, { appLinkingOnly: false }]], 'do not reuse the previous public post');
 
   const offsite = fixture();
+  offsite.visit(post);
+  offsite.fire('onPageEnd', { url: post });
   const foreignTarget = 'https://example.org/@reader/post/ABC_123';
   assert.equal(offsite.fire('onLoadIntercept', { data: request(foreignTarget) }), true);
   assert.deepEqual(offsite.opened, []);
   offsite.click(browser);
-  assert.deepEqual(offsite.opened, [[home, { appLinkingOnly: false }]]);
+  assert.deepEqual(offsite.opened, [[home, { appLinkingOnly: false }]], 'do not hand off the previous post');
+  offsite.click(retry);
+  assert.deepEqual(offsite.loads, [home, home], 'retry also falls back to home');
+});
+
+test('a main-frame error after interception does not need a PageBegin to identify the new post', () => {
+  const env = fixture();
+  const nextPost = `${home}@another/post/NEW`;
+  env.visit(post);
+  env.fire('onPageEnd', { url: post });
+  assert.equal(env.fire('onLoadIntercept', { data: request(`${nextPost}?tracking=discard#reply`) }), false);
+  env.fire('onHttpErrorReceive', httpError(`${nextPost}?tracking=discard`, 500));
+  env.click(browser);
+  assert.deepEqual(env.opened, [[nextPost, { appLinkingOnly: false }]]);
+});
+
+test('a newer main-frame navigation keeps its watchdog and ignores callbacks for a different URL', () => {
+  const env = fixture();
+  const nextPost = `${home}@another/post/NEW`;
+  env.visit(post);
+  env.visit(`${nextPost}?tracking=current`);
+  env.fire('onPageBegin', { url: post });
+  env.fire('onPageEnd', { url: post });
+  env.fire('onErrorReceive', { request: request(post) });
+  env.fire('onHttpErrorReceive', httpError(`${nextPost}?tracking=previous`, 500));
+  assert.equal(env.page.busy, true);
+  assert.equal(env.watchdogs.size, 1);
+  assert.equal(env.render().has(browser), false);
+
+  env.fire('onPageEnd', { url: `${nextPost}?tracking=current` });
+  env.fire('onHttpErrorReceive', httpError(`${nextPost}?tracking=current`, 500));
+  assert.equal(env.page.busy, false);
+  assert.equal(env.watchdogs.size, 0);
+  assert.equal(env.render().has(browser), false, 'a completed request no longer owns recovery');
+});
+
+test('TLS errors are always cancelled, but only attributable errors or the watchdog offer handoff', () => {
+  const env = fixture();
+  let cancellations = 0;
+  const event = { handler: { handleCancel() { cancellations++; } } };
+  env.visit(post);
+  env.fire('onSslErrorEventReceive', event);
+  assert.match(env.page.banner, /不会忽略证书错误/);
+  assert.equal(env.render().has(browser), false);
+  assert.equal(env.page.busy, true);
+  env.expireWatchdog();
+  assert.match(env.page.banner, /加载超时/);
+  env.click(browser);
+  assert.deepEqual(env.opened, [[post, { appLinkingOnly: false }]]);
+
+  env.click(retry);
+  env.fire('onHttpErrorReceive', httpError(post, 500));
+  env.fire('onSslErrorEventReceive', event);
+  assert.equal(cancellations, 2);
+  assert.match(env.page.banner, /HTTP 500/);
+  env.click(browser);
+  assert.deepEqual(env.opened.at(-1), [post, { appLinkingOnly: false }]);
 });
 
 test('a late system-link rejection cannot replace the recovery address after a real retry and a newer failure', async () => {
@@ -151,8 +216,9 @@ test('a late system-link rejection cannot replace the recovery address after a r
   const nextPost = `${home}@another/post/NEW`;
   const env = fixture(target => target === post ? oldLaunch.promise : Promise.reject(new Error('no browser handler')));
   const fail = target => env.fire('onHttpErrorReceive', httpError(target, 401));
-  env.visit(`${post}?tracking=discard`);
-  fail(post);
+  const firstRequest = `${post}?tracking=discard`;
+  env.visit(firstRequest);
+  fail(firstRequest);
   env.click(browser);
   env.click(retry);
   assert.deepEqual(env.loads, [home, post]);

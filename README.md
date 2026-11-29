@@ -20,7 +20,7 @@
 
 [本轮同机前后实拍](docs/screenshots/native-ui-consolidation.jpg)与[15 项逐条验收](docs/native-ui-consolidation.md)记录了首页、讨论、写帖及其余界面的改动。设备验收候选把回复摘要改为原生按钮，给作者和正文入口补充按钮语义，搜索结果可用独立按钮清除；单双栏按扣除边距后的实际内容宽度计算。原生图集仍只装载当前页及相邻页的图片，视频退后台不自动续播。见[设备与官网验收](docs/device-readiness.md)、[性能采样](docs/device-performance.md)、[测试矩阵](TEST-MATRIX.md)和[完整产品路线](docs/product-roadmap.md)。
 
-[媒体覆盖升级实测](docs/media-ui-validation.md)记录了两段草稿的两图图序、实际视频播放和进度拖动；本轮也修正了个人页加载、可重试错误和正常空态之间的状态切换。
+[媒体覆盖升级实测](docs/media-ui-validation.md)记录了两段草稿的两图图序、实际视频播放和进度拖动，也修正了个人页的可重试读态。最新[分屏与网页接力验证](docs/physical-readiness.md)记录了系统分屏下的紧凑底栏、长搜索空态和网页主框架错误归属；不把模拟器结果当作折叠真机或实体键鼠验收。
 
 本机资料、帖子、点赞、关注、收藏、已添加的回复和隐藏记录可在同一安装重启后恢复。未提交的回复不会持久化。本机内容不联网，也不会写入 Threads 账号。
 

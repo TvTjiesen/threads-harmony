@@ -56,6 +56,14 @@ function publicThreadsTarget(target: string, includeHome: boolean = true): strin
   return '';
 }
 
+// Keep the request query for in-memory correlation only; a fragment is not sent in the request.
+function mainFrameKey(target: string): string {
+  if (!isAllowedNavigation(target)) {
+    return '';
+  }
+  return url.URL.parseURL(target).href.split('#', 1)[0];
+}
+
 // ArkWeb ProxyConfig accepts [scheme://]host[:port], not paths or credentials.
 function normalizeProxy(raw: string): string {
   const value = raw.trim();
@@ -90,6 +98,7 @@ struct Index {
   @State private showSettings: boolean = false;
   @State private webReady: boolean = false;
   private loadAttempt: number = 0;
+  private activeMainFrame: string = '';
   private retryTarget: string = HOME_URL;
   private loadWatchdog: number | undefined = undefined;
   @State private browserFallback: boolean = false;
@@ -272,6 +281,7 @@ struct Index {
 
   private finishLoading(): void {
     this.loadAttempt++;
+    this.activeMainFrame = '';
     if (this.loadWatchdog !== undefined) {
       clearTimeout(this.loadWatchdog);
       this.loadWatchdog = undefined;
@@ -417,8 +427,9 @@ struct Index {
     this.changeProxy('', false);
   }
 
-  private beginLoading(): void {
+  private beginLoading(key: string): void {
     this.finishLoading();
+    this.activeMainFrame = key;
     const attempt = this.loadAttempt;
     this.busy = true;
     this.banner = '';
@@ -427,14 +438,15 @@ struct Index {
     this.externalPageFailedUrl = '';
     this.loadWatchdog = setTimeout(() => {
       if (this.loadAttempt === attempt && this.busy && this.canNavigate()) {
-        this.failLoading('Threads 网页加载超时。可重试，或用系统浏览器对照。');
+        this.failLoading('Threads 网页加载超时。可重试，或用系统浏览器对照。', this.retryTarget);
         this.stopLoading();
       }
     }, LOAD_TIMEOUT_MS);
   }
 
-  private failLoading(message: string): void {
+  private failLoading(message: string, target: string = HOME_URL): void {
     this.finishLoading();
+    this.retryTarget = publicThreadsTarget(target) || HOME_URL;
     this.banner = message;
     this.browserFallback = true;
   }
@@ -449,11 +461,11 @@ struct Index {
     }
     const safeTarget = publicThreadsTarget(target);
     this.retryTarget = safeTarget.length > 0 ? safeTarget : HOME_URL;
-    this.beginLoading();
+    this.beginLoading(this.retryTarget);
     try {
       this.controller.loadUrl(this.retryTarget);
     } catch (_error) {
-      this.failLoading('应用内网页尚未就绪，可重试或用系统浏览器打开。');
+      this.failLoading('应用内网页尚未就绪，可重试或用系统浏览器打开。', this.retryTarget);
     }
   }
 
@@ -487,10 +499,10 @@ struct Index {
         return;
       }
       this.retryTarget = safeTarget;
-      this.beginLoading();
+      this.beginLoading(safeTarget);
       this.controller.refresh();
     } catch (_error) {
-      this.failLoading('无法刷新当前网页。可重试，或用系统浏览器打开官网。');
+      this.failLoading('无法刷新当前网页。可重试，或用系统浏览器对照。', this.activeMainFrame);
     }
   }
 
@@ -498,11 +510,19 @@ struct Index {
     if (!this.canNavigate() || this.browserFallback || !isAllowedNavigation(target)) {
       return;
     }
-    const safeTarget = publicThreadsTarget(target);
-    this.retryTarget = safeTarget.length > 0 ? safeTarget : HOME_URL;
-    if (!this.busy) {
-      this.beginLoading();
+    const key = mainFrameKey(target);
+    if (this.activeMainFrame && key !== this.activeMainFrame) {
+      return;
     }
+    this.retryTarget = publicThreadsTarget(target) || HOME_URL;
+    if (!this.busy) {
+      this.beginLoading(key);
+    }
+  }
+
+  private isActiveMainFrame(target: string): boolean {
+    return this.canNavigate() && this.busy && this.activeMainFrame !== '' &&
+      mainFrameKey(target) === this.activeMainFrame;
   }
 
   aboutToDisappear(): void {
@@ -786,11 +806,16 @@ struct Index {
           if (!this.canNavigate()) {
             return true;
           }
-          if (!isAllowedNavigation(target)) {
+          const key = mainFrameKey(target);
+          if (key === '') {
             if (!this.browserFallback) {
               this.failLoading('已拦截站外跳转。可重新加载 Threads，或在系统浏览器打开官网。');
             }
             return true;
+          }
+          if (key !== this.activeMainFrame) {
+            this.retryTarget = publicThreadsTarget(target) || HOME_URL;
+            this.beginLoading(key);
           }
           return false;
         })
@@ -798,27 +823,34 @@ struct Index {
           this.handlePageBegin(event.url);
         })
         .onPageEnd((event) => {
-          if (this.canNavigate() && isAllowedNavigation(event.url) && this.busy) {
+          if (this.isActiveMainFrame(event.url)) {
             this.finishLoading();
           }
         })
         .onErrorReceive((event) => {
-          if (this.canNavigate() && event.request.isMainFrame() && !this.browserFallback) {
-            this.failLoading(this.proxyActive.length > 0
-              ? 'Threads 网页加载失败。可检查应用内代理，或用系统浏览器对照。'
-              : 'Threads 网页加载失败。可重试，或用系统浏览器对照。');
+          if (event.request.isMainFrame()) {
+            const target = event.request.getRequestUrl();
+            if (this.isActiveMainFrame(target)) {
+              this.failLoading(this.proxyActive.length > 0
+                ? 'Threads 网页加载失败。可检查应用内代理，或用系统浏览器对照。'
+                : 'Threads 网页加载失败。可重试，或用系统浏览器对照。', target);
+            }
           }
         })
         .onHttpErrorReceive((event) => {
-          if (this.canNavigate() && event.request.isMainFrame() && !this.browserFallback) {
-            this.failLoading(`网页响应异常（HTTP ${event.response.getResponseCode()}）。`);
+          if (event.request.isMainFrame()) {
+            const target = event.request.getRequestUrl();
+            if (this.isActiveMainFrame(target)) {
+              this.failLoading(`网页响应异常（HTTP ${event.response.getResponseCode()}）。`, target);
+            }
           }
         })
         .onPermissionRequest((event) => { event.request.deny(); })
         .onSslErrorEventReceive((event) => {
           event.handler.handleCancel();
-          if (this.canNavigate()) {
-            this.failLoading('无法验证网页的安全连接。已停止加载，不会忽略证书错误。');
+          if (this.canNavigate() && !this.browserFallback) {
+            // This callback identifies neither the URL nor whether it is a main-frame error.
+            this.banner = '无法验证网页的安全连接。已取消相关请求，不会忽略证书错误。';
           }
         })
     }

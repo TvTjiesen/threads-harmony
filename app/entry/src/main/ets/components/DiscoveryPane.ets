@@ -40,6 +40,10 @@ export struct DiscoveryPane {
     return this.mode === 1 ? this.authors.length > 0 : this.hasPosts;
   }
 
+  private emptyQueryText(): string {
+    return `没有「${this.query.trim()}」的结果。`;
+  }
+
   private changeQuery(value: string): void {
     if (this.query !== value) {
       this.onQuery(value);
@@ -151,15 +155,19 @@ export struct DiscoveryPane {
         .id('discovery-empty').width('100%').fontSize('17fp').fontWeight(FontWeight.Bold)
         .fontColor($r('app.color.timeline_text_primary'))
       if (this.hasQuery()) {
-        Text(`没有「${this.query.trim()}」的结果。${this.mode === 1 ? '试试昵称或用户名。' : '试试更短的关键词。'}`)
+        Text(this.emptyQueryText()).id('discovery-empty-query')
           .width('100%').wordBreak(WordBreak.BREAK_WORD).fontSize('14fp')
-          .fontColor($r('app.color.timeline_text_secondary'))
+          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontColor($r('app.color.timeline_text_secondary')).accessibilityText(this.emptyQueryText())
+        Text(this.mode === 1 ? '试试昵称或用户名。' : '试试更短的关键词。')
+          .width('100%').fontSize('14fp').fontColor($r('app.color.timeline_text_secondary'))
         Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } }) {
           Button('清除搜索').id('discovery-clear-query').buttonStyle(ButtonStyleMode.TEXTUAL)
-            .constraintSize({ minHeight: 48 }).fontSize('15fp').fontColor($r('app.color.timeline_text_primary'))
-            .onClick(() => this.clearQuery(true))
+            .constraintSize({ minHeight: 48, maxWidth: '100%' }).labelStyle({ maxLines: 2 })
+            .fontSize('15fp').fontColor($r('app.color.timeline_text_primary')).onClick(() => this.clearQuery(true))
           Button(this.mode === 1 ? '改搜帖子' : '改搜作者').id('discovery-switch-mode').buttonStyle(ButtonStyleMode.TEXTUAL)
-            .constraintSize({ minHeight: 48 }).fontSize('15fp').fontColor($r('app.color.timeline_text_body'))
+            .constraintSize({ minHeight: 48, maxWidth: '100%' }).labelStyle({ maxLines: 2 })
+            .fontSize('15fp').fontColor($r('app.color.timeline_text_body'))
             .onClick(() => { this.focusSearch(); this.selectMode(this.mode === 1 ? 0 : 1); })
         }.width('100%')
       } else {

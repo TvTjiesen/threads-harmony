@@ -33,3 +33,19 @@ test('append preserves failed author cursors, stops a repeated cursor and bounds
   assert.deepEqual(result.failedAuthors, ['mosseri']);
   assert.deepEqual(result.cursors, [{ ...state[0], finished: true }, state[1]]);
 });
+
+test('refresh replaces successful authors, retains failed authors and restarts pagination at the new first page', () => {
+  const oldThreads = post('10', 'threads', '2026-11-24T08:00Z');
+  const oldMosseri = post('20', 'mosseri', '2026-11-25T08:00Z');
+  const freshThreads = post('30', 'threads', '2026-11-26T08:00Z');
+  const state = [{ author: 'threads', cursor: '123', finished: true }, { author: 'mosseri', cursor: '456', finished: false }];
+  const refreshed = mergeFederatedBatch([oldThreads, oldMosseri], state,
+    [page('threads', [freshThreads], '123'), page('mosseri', [], '', 'offline')], true);
+  assert.deepEqual(refreshed.posts, [freshThreads, oldMosseri]);
+  assert.deepEqual(refreshed.failedAuthors, ['mosseri']);
+  assert.deepEqual(refreshed.cursors, [{ ...state[0], finished: false }, state[1]]);
+
+  const empty = mergeFederatedBatch(refreshed.posts, refreshed.cursors, [page('threads', []), page('mosseri', [], '', 'offline')], true);
+  assert.deepEqual(empty.posts, [oldMosseri]);
+  assert.deepEqual(empty.cursors, [{ author: 'threads', cursor: '', finished: true }, state[1]]);
+});

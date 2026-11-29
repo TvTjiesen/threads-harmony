@@ -37,11 +37,20 @@ export function decodeFederatedAuthors(raw: string): string[] {
   } catch (_error) { return []; }
 }
 
-export function mergeFederatedBatch(prior: PublicPost[], previous: AuthorCursor[], pages: AuthorPage[]): FederatedBatch {
+export function mergeFederatedBatch(prior: PublicPost[], previous: AuthorCursor[], pages: AuthorPage[],
+  refresh: boolean = false): FederatedBatch {
   const byPost = new Map<string, PublicPost>();
   const cursors = new Map<string, AuthorCursor>();
   const failedAuthors: string[] = [];
-  for (const item of prior) { byPost.set(item.id, item); }
+  const refreshed = new Set<string>();
+  if (refresh) {
+    for (const entry of pages) {
+      if (!entry.page.error) { refreshed.add(entry.author); }
+    }
+  }
+  for (const item of prior) {
+    if (!refreshed.has(item.username.toLowerCase())) { byPost.set(item.id, item); }
+  }
   for (const state of previous) { cursors.set(state.author, state); }
   for (const entry of pages) {
     const old = cursors.get(entry.author);
@@ -55,7 +64,7 @@ export function mergeFederatedBatch(prior: PublicPost[], previous: AuthorCursor[
     }
     const next = entry.page.nextCursor;
     cursors.set(entry.author, { author: entry.author, cursor: next,
-      finished: !next || next === old?.cursor });
+      finished: !next || (!refresh && next === old?.cursor) });
   }
   const posts = Array.from(byPost.values());
   posts.sort((left: PublicPost, right: PublicPost): number =>

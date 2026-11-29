@@ -103,7 +103,8 @@ export struct ThreadsPublicPane {
         pages.push(...batch);
       }
       const allFailed = pages.length > 0 && pages.every((item: AuthorPage) => item.page.error !== '');
-      const next = mergeFederatedBatch(append || (wasCombined && allFailed) ? this.posts : [], known, pages);
+      const next = mergeFederatedBatch(wasCombined ? this.posts : [], wasCombined ? this.authorCursors : [],
+        pages, !append);
       this.posts = next.posts;
       this.authorCursors = next.cursors;
       this.failedAuthors = next.failedAuthors;

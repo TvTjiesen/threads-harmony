@@ -3,24 +3,36 @@ import { federatedMediaSource, isOfficialPostLink, isPublicMediaUrl, PublicDiscu
   requestRelayDiscussion } from '../model/ThreadsReader';
 import { requestDirectThreadsDiscussion } from '../model/ThreadsFederation';
 
+interface FederatedAttachment {
+  key: string;
+  media: PublicMedia;
+  relay: boolean;
+}
+
 @Component
 struct FederatedImage {
   @Prop uri: string = '';
   @Prop relay: boolean = false;
   @Prop label: string = '';
-  @Prop @Watch('changed') sourceKey: number = 0;
   @State private failed: boolean = false;
   @State private loaded: boolean = false;
+  private mounted: boolean = false;
 
-  private changed(): void { this.failed = false; this.loaded = false; }
+  aboutToAppear(): void { this.mounted = true; }
+  aboutToDisappear(): void { this.mounted = false; }
+
+  private imageFailed(): void { if (this.mounted) { this.failed = true; } }
+  private imageCompleted(status?: number): void {
+    if (this.mounted && !this.failed && status === 1) { this.loaded = true; }
+  }
 
   build() {
     Stack() {
       if (!this.failed && isPublicMediaUrl(this.uri)) {
         Image(federatedMediaSource(this.uri, this.relay)).id(this.loaded ? 'federated-image-ready' : 'federated-image-loading')
           .width('100%').height('100%').objectFit(ImageFit.Contain)
-          .accessibilityText(this.label || '帖子图片').onError(() => { this.failed = true; })
-          .onComplete((event) => { if (event && event.loadingStatus === 1) { this.loaded = true; } })
+          .accessibilityText(this.label || '帖子图片').onError(() => { this.imageFailed(); })
+          .onComplete((event) => { this.imageCompleted(event?.loadingStatus); })
       } else {
         Text('图片暂时无法加载').id('federated-image-error').fontColor($r('app.color.timeline_text_secondary'))
       }
@@ -80,15 +92,21 @@ export struct FederatedDetail {
     } catch (_error) { this.linkError = true; }
   }
 
-  private currentMedia(): PublicMedia | undefined { return this.post.media?.[this.mediaIndex]; }
+  private currentAttachment(): FederatedAttachment[] {
+    const media = this.post.media?.[this.mediaIndex];
+    if (media === undefined) { return []; }
+    const key = JSON.stringify([this.post.id, String(this.mediaIndex), media.kind, media.url, media.preview,
+      String(this.relay)]);
+    return [{ key, media, relay: this.relay }];
+  }
 
   @Builder
-  MediaContent(media: PublicMedia) {
+  MediaContent(media: PublicMedia, relay: boolean) {
     if (media.kind === 'image') {
-      FederatedImage({ uri: media.url, relay: this.relay, label: media.description, sourceKey: this.mediaIndex })
+      FederatedImage({ uri: media.url, relay, label: media.description })
     } else if (media.kind === 'video' || media.kind === 'gifv') {
       if (this.playRequested && !this.videoFailed && this.foreground && isPublicMediaUrl(media.url)) {
-        Video({ src: federatedMediaSource(media.url, this.relay), controller: this.player }).id('federated-native-video')
+        Video({ src: federatedMediaSource(media.url, relay), controller: this.player }).id('federated-native-video')
           .width('100%').height(236).objectFit(ImageFit.Contain).controls(true).autoPlay(true).loop(false)
           .backgroundColor(Color.Black).onError(() => { this.videoFailed = true; this.stopVideo(); })
           .onStart(() => { if (!this.foreground) { this.stopVideo(); } })
@@ -98,7 +116,7 @@ export struct FederatedDetail {
           .fontColor($r('app.color.timeline_text_secondary'))
       } else {
         if (media.preview) {
-          FederatedImage({ uri: media.preview, relay: this.relay, label: media.description || '视频封面', sourceKey: this.mediaIndex })
+          FederatedImage({ uri: media.preview, relay, label: media.description || '视频封面' })
         }
         if (this.videoFailed) {
           Text('视频暂时无法播放，可重试或查看原帖。').id('federated-video-error')
@@ -145,20 +163,21 @@ export struct FederatedDetail {
               Text(this.post.text).width('100%').wordBreak(WordBreak.BREAK_WORD).fontSize('18fp')
                 .fontColor($r('app.color.timeline_text_body'))
             }
-            if (this.currentMedia() !== undefined) {
-              this.MediaContent(this.currentMedia() as PublicMedia)
-              if ((this.post.media?.length ?? 0) > 1) {
-                Row({ space: 8 }) {
-                  Button('上一项').id('federated-media-prev').buttonStyle(ButtonStyleMode.TEXTUAL)
-                    .constraintSize({ minHeight: 48 }).enabled(this.mediaIndex > 0)
-                    .onClick(() => { this.stopVideo(); this.videoFailed = false; this.mediaIndex -= 1; })
-                  Text(`${this.mediaIndex + 1} / ${this.post.media?.length ?? 0}`)
-                    .fontColor($r('app.color.timeline_text_secondary'))
-                  Button('下一项').id('federated-media-next').buttonStyle(ButtonStyleMode.TEXTUAL)
-                    .constraintSize({ minHeight: 48 }).enabled(this.mediaIndex + 1 < (this.post.media?.length ?? 0))
-                    .onClick(() => { this.stopVideo(); this.videoFailed = false; this.mediaIndex += 1; })
-                }.width('100%')
-              }
+            // The key changes the native subtree, not just its source or inspector ID.
+            ForEach(this.currentAttachment(), (attachment: FederatedAttachment) => {
+              this.MediaContent(attachment.media, attachment.relay)
+            }, (attachment: FederatedAttachment) => attachment.key)
+            if ((this.post.media?.length ?? 0) > 1) {
+              Row({ space: 8 }) {
+                Button('上一项').id('federated-media-prev').buttonStyle(ButtonStyleMode.TEXTUAL)
+                  .constraintSize({ minHeight: 48 }).enabled(this.mediaIndex > 0)
+                  .onClick(() => { this.stopVideo(); this.videoFailed = false; this.mediaIndex -= 1; })
+                Text(`${this.mediaIndex + 1} / ${this.post.media?.length ?? 0}`)
+                  .fontColor($r('app.color.timeline_text_secondary'))
+                Button('下一项').id('federated-media-next').buttonStyle(ButtonStyleMode.TEXTUAL)
+                  .constraintSize({ minHeight: 48 }).enabled(this.mediaIndex + 1 < (this.post.media?.length ?? 0))
+                  .onClick(() => { this.stopVideo(); this.videoFailed = false; this.mediaIndex += 1; })
+              }.width('100%')
             }
             if (this.post.permalink) {
               Button('在系统浏览器查看原帖').buttonStyle(ButtonStyleMode.TEXTUAL)

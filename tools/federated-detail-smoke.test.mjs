@@ -17,10 +17,10 @@ const selected = [...detail, node('author', '@threads'), node('body', body)];
 const image = node('federated-image-ready');
 const reply = node('federated-reply-9876', 'fixture reply content');
 
-async function run(frames, source = 'direct') {
+async function run(frames, source = 'direct', options = {}) {
   const calls = [], lines = [];
   await detailSmoke(async (...args) => { calls.push(args.slice(1)); return ''; }, line => lines.push(line), {
-    source, post, snapshot: async () => frames.shift() ?? [], pause: async () => {},
+    source, post, snapshot: async () => frames.shift() ?? [], pause: async () => {}, ...options,
   });
   return { calls, lines };
 }
@@ -69,6 +69,28 @@ test('does not accept foreign detail, loaded-control lookalikes, or empty or fai
   ]) {
     await assert.rejects(run([list(direct), ...Array(12).fill(rows)]), /did not expose|reported an image or discussion failure/);
   }
+});
+
+test('requires an explicit native play tap followed by two advancing position samples for the selected author', async () => {
+  const videoList = list(relay).map(row => row.text === '@threads' ? { ...row, text: '@zuck' } : row);
+  const videoDetail = selected.map(row => row.text === '@threads' ? { ...row, text: '@zuck' } : row);
+  const play = node('federated-video-play', '播放视频', 20, 100, 100, 140);
+  const player = node('federated-native-video');
+  const position = seconds => node('federated-video-position', `${seconds} 秒`);
+  const options = { author: 'zuck', video: true };
+  const { calls, lines } = await run([videoList, [...videoDetail, play], [...videoDetail, player, position(2)],
+    [...videoDetail, player, position(4)]], 'relay', options);
+  assert.deepEqual(calls, [
+    ['shell', 'uitest', 'uiInput', 'click', '60', '245'],
+    ['shell', 'uitest', 'uiInput', 'click', '60', '120'],
+  ]);
+  assert.match(lines[0], /^PASS Development relay control only: native video advanced/);
+  assert.doesNotMatch(lines[0], /fixture|1234|zuck/);
+  await assert.rejects(run([videoList, [...videoDetail, play],
+    ...Array(11).fill([...videoDetail, player, position(4)])], 'relay', options), /did not show advancing/);
+  await assert.rejects(run([videoList, ...Array(12).fill([...videoDetail, player, position(4)])], 'relay', options),
+    /did not show advancing/);
+  await assert.rejects(run([list(relay), ...Array(8).fill(list(relay))], 'relay', options), /no tap performed/);
 });
 
 test('CLI requires explicit opt-in, exact target, source, and post', async () => {

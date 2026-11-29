@@ -34,7 +34,17 @@ hdc -t <准确的模拟器目标> rport tcp:18950 tcp:18950
    node tools/federated-detail-smoke.mjs --hdc <绝对工具路径> --serial <准确的设备目标> --ui --source direct --post 117672309356428031
    ```
 
+   同一工具可验证原生视频实际推进。先查询 `@zuck`，选已知首个附件是视频的帖子；工具核对正文和作者、手动点播放，要求看到两次递增的原生时间读数，不把封面、播放器出现或单次位置当作通过。
+
+   ```text
+   node tools/federated-detail-smoke.mjs --hdc <绝对工具路径> --serial <准确的设备目标> --ui --source direct --post 117565415927297129 --author zuck --video
+   ```
+
+   当前签装包以 `--source relay` 实跑该视频探针通过，仍不代表直连通过。
+
 现有 API 26 手机模拟器实跑列表探针，原生直连明确报错；同一签装包的开发中转详情对照通过正文、原生图片和公开回复。初次设备 OpenSSL 对两个联邦域均未完成握手；微软对照能建立 TLS 1.3，但命令行本地 CA 校验失败，不能证明应用信任链正常。本轮设备本地 DNS 返回地址与经现有宿主代理查询的公开 DNS A 记录不一致；临时用公开 DNS 返回的地址做连接对照并保留域名 SNI 与校验，宿主和设备对两域仍收到连接重置，未得到 HTTP 响应。没有更改系统 DNS、应用连接地址或 TLS 校验；不能把差异直接定为根因，也不外推到其他设备网络。
+
+另测了不经 Mastodon 的公开入口：经现有网络代理，Threads 的 WebFinger 为 `@threads` 返回公开 Actor 地址，但该地址和试查的 outbox 路径返回 HTTP 404；宿主不经代理连接 Threads 域名则超时。WebFinger 的成功只证明可发现账号，不证明能从这个入口读帖，暂不接入为备用源。
 
 ## 验收
 

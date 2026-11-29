@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { createHdc, dumpTree, parseArgs } from './device-smoke.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const HELP = `Usage: node tools/federated-detail-smoke.mjs --hdc <absolute executable> --serial <exact target> --ui --source <direct|relay> --post <public node post ID>
-Open the app's native @threads public list at the top with the source label visible. This command checks the source, scrolls to the specified post if needed, taps it, and verifies the same author's body, decoded native image and one non-empty public reply. It never switches sources and leaves the detail open. Relay is an explicit development comparison, never independent connectivity. No raw tree or post text is logged.`;
+const HELP = `Usage: node tools/federated-detail-smoke.mjs --hdc <absolute executable> --serial <exact target> --ui --source <direct|relay> --post <public node post ID> [--author <handle>] [--video]
+Open the specified author's native public list at the top with its source label visible. The default author is threads. This checks the same post's body, native image and one public reply; --video instead checks actual progress after manually playing the first attachment. It never switches sources and leaves the detail open. Relay is a development comparison, never independent connectivity. No raw tree or post text is logged.`;
 const SOURCES = new Map([['direct', '设备直连 mastodon.social'], ['relay', '开发中转（仅调试）']]);
 const ID = /^[1-9]\d{0,19}$/;
 const REPLY = /^federated-reply-[1-9]\d{0,19}$/;
@@ -29,8 +29,12 @@ const present = (node, region) => {
     r.top < region.bottom && r.bottom > region.top);
 };
 
-export async function detailSmoke(hdc, log, { source, post, snapshot = () => dumpTree(hdc), pause = delay }) {
-  if (!SOURCES.has(source) || !ID.test(post ?? '')) throw new Error('Expected a source and an exact public post ID.');
+export async function detailSmoke(hdc, log, { source, post, author = 'threads', video = false,
+  snapshot = () => dumpTree(hdc), pause = delay }) {
+  if (!SOURCES.has(source) || !ID.test(post ?? '') || !/^[a-z0-9_.]{1,30}$/.test(author)) {
+    throw new Error('Expected a source, exact public post ID, and author handle.');
+  }
+  const authorLabel = `@${author}`;
   let rows = await snapshot();
   let body = '', r;
   const expected = SOURCES.get(source);
@@ -46,7 +50,7 @@ export async function detailSmoke(hdc, log, { source, post, snapshot = () => dum
     const author = unique(rows, `federated-author-${post}`);
     const bodyNode = unique(rows, `federated-body-${post}`);
     if (actions.length > 1 || (button && (!label(button, '详情与媒体') || [false, 'false'].includes(button.enabled)))) { break; }
-    if (bounds && between(bounds, list) && present(author, list) && label(author, '@threads') && present(bodyNode, list)) {
+    if (bounds && between(bounds, list) && present(author, list) && label(author, authorLabel) && present(bodyNode, list)) {
       body = text(bodyNode);
       if (body && body !== '此帖没有可显示的正文。') { r = bounds; }
       break;
@@ -61,11 +65,12 @@ export async function detailSmoke(hdc, log, { source, post, snapshot = () => dum
       rows = await snapshot();
     }
   }
-  if (!r) throw new Error('Could not verify the specified @threads image post in the requested source; no tap performed.');
-  const tap = await hdc('Open the selected public image post', 'shell', 'uitest', 'uiInput', 'click',
+  if (!r) throw new Error('Could not verify the specified public media post in the requested source; no tap performed.');
+  const tap = await hdc('Open the selected public media post', 'shell', 'uitest', 'uiInput', 'click',
     String(Math.floor((r.left + r.right) / 2)), String(Math.floor((r.top + r.bottom) / 2)));
   if (FAILURE.test(tap)) throw new Error('UITest did not confirm the detail tap.');
-  let matched = false, image = false, reply = false;
+  let matched = false, image = false, reply = false, playTapped = false;
+  let firstVideoPosition;
   for (let i = 0; i < 12; i++) {
     const nodes = await snapshot();
     const detail = rect(unique(nodes, 'federated-detail-list'));
@@ -75,9 +80,35 @@ export async function detailSmoke(hdc, log, { source, post, snapshot = () => dum
       await pause(700);
       continue;
     }
-    matched ||= nodes.some(node => present(node, detail) && label(node, '@threads')) &&
+    const samePost = nodes.some(node => present(node, detail) && label(node, authorLabel)) &&
       nodes.some(node => present(node, detail) && text(node) === body);
-    if (matched) {
+    matched ||= samePost;
+    if (video) {
+      if (nodes.some(node => node.id === 'federated-video-error')) throw new Error('Native video reported a playback failure.');
+      const player = unique(nodes, 'federated-native-video');
+      const position = /^(\d{1,6}) 秒$/u.exec(text(unique(nodes, 'federated-video-position')));
+      if (samePost && playTapped && position && present(player, detail) &&
+          present(unique(nodes, 'federated-video-position'), detail)) {
+        const seconds = Number(position[1]);
+        firstVideoPosition ??= seconds;
+        if (seconds > firstVideoPosition) {
+          log(source === 'direct' ? 'PASS Direct native video advanced after explicit play.' :
+            'PASS Development relay control only: native video advanced after explicit play.');
+          return;
+        }
+      }
+      if (samePost && !playTapped) {
+        const play = unique(nodes, 'federated-video-play');
+        const bounds = rect(play);
+        if (bounds && between(bounds, detail) && label(play, '播放视频') &&
+            ![false, 'false'].includes(play.enabled) && !player && !position) {
+          const output = await hdc('Manually start the selected public video', 'shell', 'uitest', 'uiInput', 'click',
+            String(Math.floor((bounds.left + bounds.right) / 2)), String(Math.floor((bounds.top + bounds.bottom) / 2)));
+          if (FAILURE.test(output)) throw new Error('UITest did not confirm the explicit play tap.');
+          playTapped = true;
+        }
+      }
+    } else if (matched) {
       if (nodes.some(node => ['federated-image-error', 'federated-discussion-error', 'federated-discussion-empty'].includes(node.id))) {
         throw new Error('Selected native detail reported an image or discussion failure, or no public replies.');
       }
@@ -99,7 +130,8 @@ export async function detailSmoke(hdc, log, { source, post, snapshot = () => dum
     }
     if (i < 11) await pause(700);
   }
-  throw new Error('The same native detail did not expose all three required signals.');
+  throw new Error(video ? 'The selected native video did not show advancing playback after explicit play.' :
+    'The same native detail did not expose all three required signals.');
 }
 
 export async function main(args, { log = console.log, error = console.error, execute, snapshot, pause } = {}) {
@@ -107,13 +139,17 @@ export async function main(args, { log = console.log, error = console.error, exe
     log(HELP);
     return 0;
   }
-  let options, source, post;
+  let options, source, post, author, video = false;
   try {
     const common = [];
     for (let i = 0; i < args.length; i++) {
       const key = args[i];
       if (key === '--source' && source === undefined) source = args[++i];
       else if (key === '--post' && post === undefined) post = args[++i];
+      else if (key === '--author' && author === undefined) {
+        author = args[++i];
+        if (!author || !/^[a-z0-9_.]{1,30}$/.test(author)) throw new Error();
+      } else if (key === '--video' && !video) video = true;
       else common.push(key);
     }
     options = parseArgs(common);
@@ -128,7 +164,7 @@ export async function main(args, { log = console.log, error = console.error, exe
       try { return await (snapshot ? snapshot(options) : dumpTree(hdc)); }
       catch { throw new Error('Could not read or clean up the app-scoped device snapshot.'); }
     };
-    await detailSmoke(hdc, log, { source, post, snapshot: scopedSnapshot, pause });
+    await detailSmoke(hdc, log, { source, post, author, video, snapshot: scopedSnapshot, pause });
     return 0;
   } catch (failure) {
     error(`FAIL ${failure.message}`);

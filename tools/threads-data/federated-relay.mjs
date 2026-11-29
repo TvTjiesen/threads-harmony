@@ -8,6 +8,10 @@ const HOST = '127.0.0.1';
 const PORT = 18950;
 const direct = import.meta.main ?? (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url);
 
+export function startFederatedRelay({ client = createFederatedClient(), port = PORT, ...options } = {}) {
+  return startDevRelay({ ...options, client, port, federated: true });
+}
+
 if (direct) {
   const args = process.argv.slice(2);
   const options = args.length === 2 && args[0] === '--proxy' && parseRelayArgs(args);
@@ -20,7 +24,7 @@ if (direct) {
   } else {
     try {
       http.setGlobalProxyFromEnv({ HTTPS_PROXY: options.proxy, NO_PROXY: `${HOST},localhost` });
-      await startDevRelay({ client: createFederatedClient(), port: PORT });
+      await startFederatedRelay();
       console.log(`Threads public federation relay listening at http://${HOST}:${PORT}`);
     } catch {
       console.error('Unable to initialize the Threads public federation relay.');

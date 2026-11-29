@@ -59,13 +59,22 @@ test('native public reader calls only the fixed relay, bounds requests and close
   assert.equal(closed, 2);
 });
 
+test('media uses only a validated public CDN URL and requires explicit relay selection', () => {
+  const media = 'https://files.mastodon.social/cache/media_attachments/files/123/456/original/a.mp4';
+  assert.equal(model.federatedMediaSource(media, false), media);
+  assert.equal(model.federatedMediaSource(media, true), `http://127.0.0.1:18950/v1/public-media?url=${encodeURIComponent(media)}`);
+  for (const url of [media + '?token=x', 'http://127.0.0.1:18950/private', media.replace('files.mastodon.social', 'other.invalid')]) {
+    assert.equal(model.federatedMediaSource(url, true), '');
+  }
+});
+
 const paneSource = readFileSync(new URL('../../app/entry/src/main/ets/components/ThreadsPublicPane.ets', import.meta.url), 'utf8');
 function makePane(requestThreadsPosts) {
   const methods = paneSource.slice(0, paneSource.indexOf('  @Builder'))
-    .replace(/^import[^\n]+\n/gm, '').replace(/^@Component\r?\n/m, '')
+    .replace(/^import\s+[^;]+;\r?\n/gm, '').replace(/^@Component\r?\n/m, '')
     .replace('export struct ThreadsPublicPane', 'class ThreadsPublicPane').replace(/@State /g, '');
   const Pane = runInNewContext(stripTypeScriptTypes(`${methods}\n}\nThreadsPublicPane;`), {
-    requestThreadsPosts, SearchController: class { stopEditing() {} }, SegmentButtonV2Items: class {}
+    requestThreadsPosts, requestDirectThreadsPosts: requestThreadsPosts, SearchController: class { stopEditing() {} }
   });
   const pane = new Pane();
   pane.query = 'first';

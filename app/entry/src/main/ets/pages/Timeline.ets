@@ -22,6 +22,8 @@ import { IdentityEditor, LibraryHub } from '../components/LibraryHub';
 import { ReadingTabs } from '../components/ReadingTabs';
 import { SettingsPane } from '../components/SettingsPane';
 import { ThreadsPublicPane } from '../components/ThreadsPublicPane';
+import { FederatedDetail } from '../components/FederatedDetail';
+import { PublicPost } from '../model/ThreadsReader';
 
 const LARGE_TEXT_SCALE = 1.4;
 const WIDE_VIEWPORT = 680;
@@ -31,6 +33,7 @@ const FEED_INLINE_PADDING = 18;
 const REPLY_LIMIT = LOCAL_REPLY_BODY_LIMIT;
 const POST_DETAIL = 'PostDetail';
 const PUBLIC_THREADS = 'PublicThreads';
+const PUBLIC_THREAD_DETAIL = 'PublicThreadDetail';
 const POST_COMPOSER = 'PostComposer';
 const POST_DRAFT_LIMIT = LOCAL_POST_BODY_LIMIT;
 const POST_SETTINGS = 'Settings';
@@ -189,6 +192,8 @@ struct Timeline {
   @State private savedDraftVideo: PostVideoAttachment | undefined = undefined;
   @State private previewVideo: PostVideoAttachment | undefined = undefined;
   @State private playerVideo: PostVideoAttachment | undefined = undefined;
+  @State private publicDetailPost: PublicPost | undefined = undefined;
+  @State private publicDetailRelay: boolean = false;
   @State private videoDestinationVisible: boolean = false;
   @StorageProp('timelineAppForeground') private appForeground: boolean = false;
   @State private postDraftReady: boolean = false;
@@ -855,6 +860,14 @@ struct Timeline {
     this.rememberReadingPosition();
     this.timelineVisible = false;
     this.detailPaths.pushPath({ name: PUBLIC_THREADS, onPop: () => this.onPageShow() }, this.allowsMotionFeedback());
+  }
+
+  private openFederatedPost(post: PublicPost, relay: boolean): void {
+    const paths = this.detailPaths.getAllPathName();
+    if (paths.length !== 1 || paths[0] !== PUBLIC_THREADS) { return; }
+    this.publicDetailPost = post;
+    this.publicDetailRelay = relay;
+    this.detailPaths.pushPath({ name: PUBLIC_THREAD_DETAIL }, this.allowsMotionFeedback());
   }
 
   private openAuthor(id: string): void {
@@ -2199,7 +2212,15 @@ struct Timeline {
         .onBackPressed(() => { this.closeVideo(); return true; })
     } else if (name === PUBLIC_THREADS) {
       NavDestination() {
-        ThreadsPublicPane({ onClose: () => this.closePost() })
+        ThreadsPublicPane({ onClose: () => this.closePost(),
+          onOpen: (item: PublicPost, relay: boolean) => this.openFederatedPost(item, relay) })
+      }.hideTitleBar(true).backgroundColor($r('app.color.timeline_surface'))
+        .onBackPressed(() => { this.closePost(); return true; })
+    } else if (name === PUBLIC_THREAD_DETAIL) {
+      NavDestination() {
+        if (this.publicDetailPost !== undefined) {
+          FederatedDetail({ post: this.publicDetailPost, relay: this.publicDetailRelay, onClose: () => this.closePost() })
+        }
       }.hideTitleBar(true).backgroundColor($r('app.color.timeline_surface'))
         .onBackPressed(() => { this.closePost(); return true; })
     } else if (name === POST_SETTINGS) {

@@ -2,10 +2,14 @@ import * as http from 'node:http';
 import { checkThreadsAccess, checkThreadsNetwork, parseRelayArgs } from './relay-check.mjs';
 import { pathToFileURL } from 'node:url';
 import { createThreadsClient } from './meta-client.mjs';
+import { projectFederatedMedia } from './federated-client.mjs';
+import { createFederatedMediaHandler, PUBLIC_MEDIA_PATH } from './federated-media-relay.mjs';
 
 const HOST = '127.0.0.1';
 const PORT = 18948;
 const PATH = '/v1/public-posts';
+const DISCUSSION = '/v1/public-discussion';
+const ID = /^[1-9][0-9]{0,19}$/;
 const MAX_TARGET = 8192;
 const PARAMS = new Set(['mode', 'q', 'cursor']);
 const FIELDS = ['id', 'username', 'text', 'permalink', 'timestamp', 'mediaType'];
@@ -58,23 +62,36 @@ function queryFrom(raw) {
   }
 }
 
-function projectPage(page) {
-  if (!Array.isArray(page?.posts) || page.posts.length > 25 || typeof page.nextCursor !== 'string') return null;
-  const posts = [];
-  for (const post of page.posts) {
-    if (!post || !FIELDS.every(field => typeof post[field] === 'string')) return null;
-    posts.push(Object.fromEntries(FIELDS.map(field => [field, post[field]])));
-  }
-  return { posts, nextCursor: page.nextCursor };
+function discussionId(target) {
+  const id = target.slice(DISCUSSION.length + 1);
+  if (!id.startsWith('id=') || !ID.test(id.slice(3))) return '';
+  return id.slice(3);
 }
 
-export async function startDevRelay({ client, port = PORT, maxConcurrent = 2, upstreamTimeoutMs = 10_000 } = {}) {
-  if (!Number.isInteger(port) || port < 0 || port > 65535 ||
+function projectPosts(value, federated) {
+  if (!Array.isArray(value) || value.length > 25) return null;
+  const posts = [];
+  for (const post of value) {
+    if (!post || !FIELDS.every(field => typeof post[field] === 'string')) return null;
+    const projected = Object.fromEntries(FIELDS.map(field => [field, post[field]]));
+    if (federated) {
+      const media = projectFederatedMedia(post.media);
+      if (media.length) projected.media = media;
+    }
+    posts.push(projected);
+  }
+  return posts;
+}
+
+export async function startDevRelay({ client, port = PORT, maxConcurrent = 2, upstreamTimeoutMs = 10_000,
+  federated = false, mediaFetchImpl = globalThis.fetch } = {}) {
+  if (typeof federated !== 'boolean' || !Number.isInteger(port) || port < 0 || port > 65535 ||
       !Number.isSafeInteger(maxConcurrent) || maxConcurrent < 1 ||
       !Number.isInteger(upstreamTimeoutMs) || upstreamTimeoutMs < 1 || upstreamTimeoutMs > 2_147_483_647) {
     throw new TypeError('Invalid relay options.');
   }
   let inFlight = 0;
+  const handleMedia = federated ? createFederatedMediaHandler({ fetchImpl: mediaFetchImpl, timeoutMs: upstreamTimeoutMs, json }) : null;
 
   async function handle(req, res) {
     const expectedHost = `${HOST}:${req.socket.localPort}`;
@@ -83,18 +100,23 @@ export async function startDevRelay({ client, port = PORT, maxConcurrent = 2, up
       return json(res, 403, { error: 'permission' });
     }
     const target = req.url ?? '';
-    if (target.split('?', 1)[0] !== PATH) return json(res, 404, { error: 'not_found' });
+    const pathname = target.split('?', 1)[0];
+    const discussion = federated && pathname === DISCUSSION;
+    const media = handleMedia && pathname === PUBLIC_MEDIA_PATH;
+    if (!media && !discussion && pathname !== PATH) return json(res, 404, { error: 'not_found' });
     if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { Allow: 'GET' });
     if (req.headers.expect !== undefined || req.headers['transfer-encoding'] !== undefined ||
         (req.headers['content-length'] !== undefined && req.headers['content-length'] !== '0')) {
       return json(res, 400, { error: 'invalid_input' });
     }
-    const input = queryFrom(target);
-    if (!input) return json(res, 400, { error: 'invalid_input' });
-    if (!client) return json(res, 503, { error: 'unconfigured' });
+    if (media) return handleMedia(req, res, target);
+    const id = discussion ? discussionId(target) : '';
+    const input = discussion ? null : queryFrom(target);
+    if (!id && !input) return json(res, 400, { error: 'invalid_input' });
+    if (!client || (discussion && typeof client.publicDiscussion !== 'function')) {
+      return json(res, 503, { error: 'unconfigured' });
+    }
     if (inFlight >= maxConcurrent) return json(res, 429, { error: 'rate_limited' });
-
-    const { mode, q, cursor } = input;
     const controller = new AbortController();
     const cancel = () => controller.abort();
     res.once('close', cancel);
@@ -104,13 +126,22 @@ export async function startDevRelay({ client, port = PORT, maxConcurrent = 2, up
     const timer = setTimeout(cancel, upstreamTimeoutMs);
     inFlight++;
     // Count actual upstream work until it settles, even when the client ignores abort.
-    const task = Promise.resolve().then(() => mode === 'search'
-      ? client.search(q, cursor, { signal: controller.signal })
-      : client.profilePosts(q, cursor, { signal: controller.signal })).finally(() => { inFlight--; });
+    const options = { signal: controller.signal };
+    const task = Promise.resolve().then(() => {
+      if (discussion) return client.publicDiscussion(id, options);
+      const { mode, q, cursor } = input;
+      return mode === 'search' ? client.search(q, cursor, options) : client.profilePosts(q, cursor, options);
+    }).finally(() => { inFlight--; });
     try {
-      const page = projectPage(await Promise.race([task, stopped]));
-      return page ? json(res, 200, page) : json(res, 502, { error: 'upstream' });
+      const page = await Promise.race([task, stopped]);
+      const posts = projectPosts(page?.posts, federated);
+      if (posts && discussion && page.error === '') return json(res, 200, { posts, error: '' });
+      if (posts && !discussion && typeof page.nextCursor === 'string') {
+        return json(res, 200, { posts, nextCursor: page.nextCursor });
+      }
+      return json(res, 502, { error: 'upstream' });
     } catch (error) {
+      if (discussion && error?.code === 'not_found') return json(res, 404, { error: 'not_found' });
       const code = STATUS.has(error?.code) ? error.code : 'upstream';
       return json(res, STATUS.get(code), { error: code });
     } finally {

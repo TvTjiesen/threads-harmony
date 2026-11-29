@@ -2,6 +2,12 @@
 
 状态：未测 / 通过 / 失败 / 不支持。模拟器与硬件分别记录，不把“未测”标作支持。
 
+## Threads 公开联邦订阅、媒体与讨论（`native-federated-reader`）
+
+- Node 194/194；E 盘 clean 14.545 s，`CompileArkTS` 8.917 s、`SignHap` 1.431 s。签名 HAP 1,799,603 B，SHA-256 `559e868cdad3c4fc77b06b26d181949fdc668e6e5c68c3cc4b40abdda876aa16`。API 26 手机模拟器成功覆盖安装；ArkWeb 未改。
+- 手机模拟器实际读取 `@threads`、`@mosseri`；原生混合列表同屏出现两位作者，应用重启后两个订阅仍在。实际 `@threads` 详情原生加载图片，讨论显示当前节点收到的两条同帖直接公开回复；`@zuck` 双图帖可切换到第 2 张并实际显示（实拍）；另一条公开短片由原生播放器实际从 0 秒推进到 5 秒，从系统桌面回到详情后显示手动播放入口；未隔离验证播放中切后台时的音频行为。
+- 设备直连 `mastodon.social` 在本次网络中失败并显示错误；切换明确标记的本机开发中转后真实内容和图片可读。独立网络／真机交付未通过验证；本版不是全站或账号客户端。见[联邦开发说明](docs/native-federated-threads.md)。
+
 ## Threads 公开联邦帖子原生阅读（`native-federated-threads`）
 
 - Node 174/174；E 盘 clean 13.670 s，`CompileArkTS` 7.134 s、`SignHap` 1.713 s。签名 HAP 1,633,926 B，SHA-256 `4264ab76541a6fc096bc04f2805fa8acb38ac380c1454e11768d7d3ea90fd999`。两份 ArkWeb 未改。

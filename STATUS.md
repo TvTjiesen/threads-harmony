@@ -2,7 +2,7 @@
 
 ## 当前阶段
 
-**真实公开作者 · 原生阅读（`native-federated-threads`）。** 经公开联邦节点读入真实 Threads 帖子，鸿蒙手机模拟器已显示 `@threads` 正文、日期及原帖入口，向下翻页成功。此为只读开发候选，不依赖 Meta 凭据；未联邦内容、登录账号功能及独立手机部署未实现。见[联邦开发说明](docs/native-federated-threads.md)。
+**真实公开作者 · 原生订阅与详情（`native-federated-reader`）。** 手机模拟器已读到 `@threads` 与 `@mosseri` 的真实帖子并合流，重启后保留两个本机订阅；帖子详情独立读取该节点收到的公开 Threads 直接回复。原生组件负责显示，官网仍是独立入口。当前测试网络设备直连失败，已验证通路使用显式开发中转；未联邦内容、登录账号功能及独立部署未验或未支持。见[联邦开发说明](docs/native-federated-threads.md)。
 **分屏与网页接力（`native-physical-readiness`）。** 平板模拟器系统分屏通过底栏几何与原生发现主链；搜索无结果时将长查询和建议分开。ArkWeb 只在错误与当前主框架 URL 对得上时更新失败接力，不沿用站外拦截前的帖子；证书错误仍取消。实体键鼠、折展、同帖实网故障接力、正式帧指标与 Meta 授权不算已验。见[本轮证据](docs/physical-readiness.md)与[测试矩阵](TEST-MATRIX.md)。
 
 **媒体覆盖升级与个人页读态（`native-media-ui-validation`）。** 修复个人页加载、失败重试和正常空态的响应式切换。API 26 独立模拟器同签名覆盖后仍可按原序打开两张草稿图、播放和拖动第二段的视频；常用双模拟器通过导航与发现主链，手机官网初次超时后手动重试可见未登录公开帖。未改媒体格式、ArkWeb 或代理。真机、正式帧性能及 Meta 正向授权尚未验。见[本轮实测](docs/media-ui-validation.md)与[测试矩阵](TEST-MATRIX.md)。

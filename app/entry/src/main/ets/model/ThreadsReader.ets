@@ -1,8 +1,43 @@
 import { http } from '@kit.NetworkKit';
 
-const RELAY_URL = 'http://127.0.0.1:18950/v1/public-posts';
+const RELAY_ORIGIN = 'http://127.0.0.1:18950';
+const RELAY_URL = RELAY_ORIGIN + '/v1/public-posts';
 const PAGE_LIMIT = 25;
 const CURSOR_LIMIT = 2048;
+
+export interface PublicMedia {
+  kind: string;
+  url: string;
+  preview: string;
+  description: string;
+}
+
+export interface PublicDiscussion {
+  posts: PublicPost[];
+  error: string;
+}
+
+export function isPublicMediaUrl(url: string): boolean {
+  return url.length <= 512 && /^https:\/\/files\.mastodon\.social\/(?:cache\/)?media_attachments\/files\/(?:[0-9]{3}\/){1,8}(?:original|small)\/[A-Za-z0-9_-]{1,100}\.(?:jpe?g|png|webp|gif|avif|mp4|webm|mov|m4v|mp3|ogg|oga|opus|wav|aac|m4a|flac)(?![\s\S])/.test(url);
+}
+
+export function federatedMediaSource(url: string, relay: boolean): string {
+  if (!isPublicMediaUrl(url)) { return ''; }
+  return relay ? `${RELAY_ORIGIN}/v1/public-media?url=${encodeURIComponent(url)}` : url;
+}
+
+function readMedia(items?: PublicMedia[]): PublicMedia[] {
+  const result: PublicMedia[] = [];
+  if (!Array.isArray(items)) { return result; }
+  for (const item of items.slice(0, 4)) {
+    if (!item || !['image', 'video', 'gifv', 'audio'].includes(item.kind) ||
+      typeof item.url !== 'string' || !isPublicMediaUrl(item.url)) { continue; }
+    result.push({ kind: item.kind, url: item.url,
+      preview: typeof item.preview === 'string' && isPublicMediaUrl(item.preview) ? item.preview : '',
+      description: typeof item.description === 'string' ? item.description.slice(0, 320) : '' });
+  }
+  return result;
+}
 
 export interface PublicPost {
   id: string;
@@ -11,6 +46,7 @@ export interface PublicPost {
   permalink: string;
   timestamp: string;
   mediaType: string;
+  media?: PublicMedia[];
 }
 
 export interface PublicPostPage {
@@ -61,12 +97,28 @@ export function decodeRelayPage(raw: string, status: number): PublicPostPage {
         text: typeof item.text === 'string' ? item.text.slice(0, 4000) : '',
         permalink: typeof item.permalink === 'string' && isOfficialPostLink(item.permalink) ? item.permalink : '',
         timestamp: typeof item.timestamp === 'string' ? item.timestamp.slice(0, 40) : '',
-        mediaType: typeof item.mediaType === 'string' ? item.mediaType.slice(0, 24) : '' });
+        mediaType: typeof item.mediaType === 'string' ? item.mediaType.slice(0, 24) : '', media: readMedia(item.media) });
     }
     const cursor = value.nextCursor;
     return { posts: posts, nextCursor: typeof cursor === 'string' && cursor.length <= CURSOR_LIMIT ? cursor : '', error: '' };
   } catch (_error) {
     return failed(status === 200 ? '返回内容格式不正确。' : relayError(status, ''));
+  }
+}
+
+export async function requestRelayDiscussion(id: string): Promise<PublicDiscussion> {
+  if (!/^[1-9][0-9]{0,19}(?![\s\S])/.test(id)) { return { posts: [], error: '无效的帖子。' }; }
+  const request = http.createHttp();
+  try {
+    const response = await request.request(`${RELAY_ORIGIN}/v1/public-discussion?id=${id}`, {
+      method: http.RequestMethod.GET, header: { Accept: 'application/json' }, usingProxy: false, usingCache: false,
+      expectDataType: http.HttpDataType.STRING, maxRedirects: 0, maxLimit: 262144, connectTimeout: 3000, readTimeout: 12000 });
+    const page = decodeRelayPage(typeof response.result === 'string' ? response.result : '', response.responseCode);
+    return { posts: page.posts, error: page.error };
+  } catch (_error) {
+    return { posts: [], error: '无法连接联邦开发中转。' };
+  } finally {
+    request.destroy();
   }
 }
 

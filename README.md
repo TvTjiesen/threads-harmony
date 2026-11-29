@@ -24,7 +24,7 @@
 
 本机资料、帖子、点赞、关注、收藏、已添加的回复和隐藏记录可在同一安装重启后恢复。未提交的回复不会持久化。本机内容不联网，也不会写入 Threads 账号。
 
-**真实 Threads 原生阅读**：「搜索 → Threads 公开作者 · 原生阅读」按用户名读取已公开联邦、且当前节点可见的帖子。正文、作者、日期和分页由原生 ArkUI 显示，不是 WebView，也不需要 Meta 账号或令牌。当前依赖开发机回环中转，不覆盖未联邦作者、全站搜索、账号信息流或互动，亦不混入本机帖子。另保留独立官网入口及原帖链接。见[联邦开发说明](docs/native-federated-threads.md)和[测试矩阵](TEST-MATRIX.md)。
+**真实 Threads 原生阅读**：「搜索 → Threads 公开作者 · 原生阅读」按用户名读取当前联邦节点收到的公开帖。最多可添加六位作者到本机订阅，合并为按时间排序的阅读列表。正文、媒体和已收到的直接公开回复由原生 ArkUI 显示，与本机演示帖及官网入口分开。默认尝试设备直连；当前测试网络直连失败，实际读通依赖显式切换的开发中转，不需要 Meta 账号或令牌。它不覆盖未联邦作者、全站搜索、账号信息流或互动。见[联邦开发说明](docs/native-federated-threads.md)和[测试矩阵](TEST-MATRIX.md)。
 
 非官方 ArkTS/ArkUI + ArkWeb 原型，使用官方 Threads 网站，外层提供基础原生导航和错误提示。MatePad 上的独立探针曾编译出未签名 HAP，且单独通过 DevEco 签名安装运行；Threads 页面仍曾白屏。2026-11-24 MatePad 已通过 GitHub MCP 将 15 个无签名的 HarmonyLocalProbe 源文件交接到分支 `matepad/source-handoff-6b5c`（固定 SHA `f0caae1554dfbe691be9b9690bd59e007e4a14e6`）。同日，CodeArts 在 MatePad 独立目录从该提交重建成功（15 个文本文件按 blob SHA 校验，另补两个原有 PNG）；Windows 核验了回执 `7bbe80b0ec74e393d9e690e71671db491c2239cf`。本次 HAP 未签名、未安装、未运行，与下文的完整 ArkWeb 候选是不同版本。
 

@@ -1,4 +1,6 @@
-# Threads 公开内容 · 开发联调
+# Threads 官方 API · 历史开发联调
+
+当前候选的原生入口使用[公开联邦数据](native-federated-threads.md)，不需要或接收 Meta 令牌。本文仅记录早期开发接口。不要用测试人员角色代替用途许可：实查 Meta 后台，这个消费者客户端用途未获 `threads_basic`、`threads_keyword_search` 或 `threads_profile_discovery` 的许可；本候选不做带授权查询或发帖。
 
 这不是账号首页或关注流，也不是网页登录接管。只使用 [Meta 的 Threads API 官方集合](https://www.postman.com/meta/threads/collection/dht3nzz/threads-api) 中的 `/keyword_search`（按近期排序）和 `/profile_posts`（完整公开用户名）；以[固定的官方导出](https://github.com/fbsamples/threads_api/blob/dacb6b6b1aa123bc7a2ac805552cc01aeb93e488/postman/threads-api.postman_collection.json)为端点依据。关键词需要 `threads_basic` 和 `threads_keyword_search`；用户名查询需要 `threads_basic` 和 `threads_profile_discovery`。具体可用能力仍按 Meta 应用状态和批准权限决定。此次没有申请授权或领取凭据，也不读取网页登录会话。
 

@@ -1,4 +1,3 @@
-import { LengthMetrics, SegmentButtonV2Items, TabSegmentButtonV2 } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { isOfficialPostLink, PublicPost, requestThreadsPosts } from '../model/ThreadsReader';
 
@@ -6,7 +5,6 @@ import { isOfficialPostLink, PublicPost, requestThreadsPosts } from '../model/Th
 export struct ThreadsPublicPane {
   onClose: () => void = () => {};
   @State private query: string = '';
-  @State private mode: number = 0;
   @State private posts: PublicPost[] = [];
   @State private cursor: string = '';
   @State private busy: boolean = false;
@@ -16,7 +14,6 @@ export struct ThreadsPublicPane {
   @State private linkNotice: string = '';
   private serial: number = 0;
   private readonly searchController: SearchController = new SearchController();
-  private readonly modes: SegmentButtonV2Items = new SegmentButtonV2Items([{ text: '关键词' }, { text: '公开用户名' }]);
 
   aboutToDisappear(): void {
     this.serial += 1;
@@ -48,7 +45,7 @@ export struct ThreadsPublicPane {
       this.hasResult = false;
     }
     try {
-      const page = await requestThreadsPosts(this.query, this.mode === 1, after);
+      const page = await requestThreadsPosts(this.query, after);
       if (attempt !== this.serial) { return; }
       if (page.error) {
         if (append) { this.appendNotice = page.error; } else { this.notice = page.error; }
@@ -89,24 +86,26 @@ export struct ThreadsPublicPane {
     Column({ space: 10 }) {
       Button('返回').id('threads-public-back').buttonStyle(ButtonStyleMode.TEXTUAL)
         .fontColor($r('app.color.timeline_text_body')).constraintSize({ minHeight: 48 }).onClick(() => this.onClose())
-      Text('Threads 公开内容').width('100%').fontSize('28fp').fontWeight(FontWeight.Bold)
+      Text('Threads 公开作者').width('100%').fontSize('28fp').fontWeight(FontWeight.Bold)
         .fontColor($r('app.color.timeline_text_primary'))
       Column({ space: 4 }) {
-        Text('官方 API · 开发联调').fontSize('15fp').fontWeight(FontWeight.Medium)
+        Text('联邦公开内容 · 原生阅读').fontSize('15fp').fontWeight(FontWeight.Medium)
           .width('100%').fontColor($r('app.color.timeline_text_primary'))
-        Text('需开发机中转和 Meta 授权。这里仅查公开内容，不是本机帖子、官网网页或账号信息流。')
+        Text('经 Mastodon 联邦节点读取已公开联邦的帖子。覆盖和更新存在差异，不是 Threads 全站或账号首页。')
           .width('100%').fontSize('14fp').fontColor($r('app.color.timeline_text_secondary'))
           .wordBreak(WordBreak.BREAK_WORD)
       }.id('threads-public-source').width('100%').alignItems(HorizontalAlign.Start)
         .padding(12).backgroundColor($r('app.color.timeline_surface_muted')).borderRadius(12)
-      TabSegmentButtonV2({ items: this.modes, selectedIndex: this.mode, itemMaxFontScale: 2,
-        itemMinHeight: LengthMetrics.vp(48), $selectedIndex: (value: number) => {
-          if (value !== this.mode) { this.mode = value; this.query = ''; this.clearResults(); }
-        } }).width('100%').constraintSize({ maxWidth: 360 }).id('threads-public-mode')
-      Search({ value: this.query, placeholder: this.mode === 1 ? '例如 @threads' : '输入关键词', controller: this.searchController })
-        .id('threads-public-query').width('100%').constraintSize({ minHeight: 48 }).maxLength(120)
+      Button('试读 @threads').id('threads-public-example').buttonStyle(ButtonStyleMode.TEXTUAL)
+        .constraintSize({ minHeight: 48 }).enabled(!this.busy).onClick(() => {
+          this.query = 'threads';
+          this.clearResults();
+          this.load(false);
+        })
+      Search({ value: this.query, placeholder: '例如 @threads', controller: this.searchController })
+        .id('threads-public-query').width('100%').constraintSize({ minHeight: 48 }).maxLength(31)
         .fontColor($r('app.color.timeline_text_body')).backgroundColor($r('app.color.timeline_surface_muted'))
-        .accessibilityText(this.mode === 1 ? '公开用户名' : '搜索公开帖子的关键词')
+        .accessibilityText('Threads 公开用户名')
         .onChange((value: string) => { if (value !== this.query) { this.query = value; this.clearResults(); } })
         .onSubmit(() => { this.load(false); })
       Button(this.busy ? '读取中…' : '读取公开帖子').id('threads-public-submit')
@@ -116,7 +115,7 @@ export struct ThreadsPublicPane {
         Text(this.notice).id('threads-public-error').width('100%').fontSize('15fp')
           .fontColor($r('app.color.timeline_text_primary')).accessibilityLevel('yes')
       } else if (this.hasResult && this.posts.length === 0 && !this.busy) {
-        Text('没有匹配的公开帖子。').fontSize('15fp').fontColor($r('app.color.timeline_text_secondary'))
+        Text('这个联邦节点没有找到该作者的公开帖子。').fontSize('15fp').fontColor($r('app.color.timeline_text_secondary'))
       }
       if (this.linkNotice) {
         Text(this.linkNotice).fontSize('14fp').fontColor($r('app.color.timeline_text_secondary'))
@@ -127,11 +126,11 @@ export struct ThreadsPublicPane {
   @Builder
   PostRow(post: PublicPost) {
     Column({ space: 7 }) {
-      Text('@' + post.username).fontSize('16fp').fontWeight(FontWeight.Bold).fontColor($r('app.color.timeline_text_primary'))
+      Text('@' + post.username).id('federated-author-' + post.id).fontSize('16fp').fontWeight(FontWeight.Bold).fontColor($r('app.color.timeline_text_primary'))
       if (post.timestamp.length >= 10) {
         Text(post.timestamp.slice(0, 10)).fontSize('12fp').fontColor($r('app.color.timeline_text_secondary'))
       }
-      Text(post.text || '此帖没有可显示的正文。').width('100%').wordBreak(WordBreak.BREAK_WORD)
+      Text(post.text || '此帖没有可显示的正文。').id('federated-body-' + post.id).width('100%').wordBreak(WordBreak.BREAK_WORD)
         .fontSize('16fp').fontColor($r('app.color.timeline_text_body'))
       if (post.permalink) {
         Button('在系统浏览器查看原帖').buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minHeight: 48 })

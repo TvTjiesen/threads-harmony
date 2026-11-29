@@ -2,6 +2,10 @@
 
 状态：未测 / 通过 / 失败 / 不支持。模拟器与硬件分别记录，不把“未测”标作支持。
 
+## Threads 公开联邦帖子原生阅读（`native-federated-threads`）
+
+- Node 174/174；E 盘 clean 13.670 s，`CompileArkTS` 7.134 s、`SignHap` 1.713 s。签名 HAP 1,633,926 B，SHA-256 `4264ab76541a6fc096bc04f2805fa8acb38ac380c1454e11768d7d3ea90fd999`。两份 ArkWeb 未改。
+- Windows 实际节点返回 `@threads`、`@mosseri` 各两页、每页 20 条。API 26 手机模拟器覆盖安装后，原生发现入口试读 `@threads`、显示真实正文及日期、加载更多追加下一页、系统返回发现，均通过。无 Meta 账号、令牌或未公开帖子；未测平板、真机及独立部署。见[联邦开发说明](docs/native-federated-threads.md)。
 ## 系统分屏、长文本与网页接力（`native-physical-readiness`）
 
 - Node 164/164；E 盘 clean 12.661 s，`CompileArkTS` 6.935 s、`SignHap` 1.574 s。签名 HAP 1,635,141 B，SHA-256 `c370ffb6b1d108f4244c598651b5660c2ed598c684098c6d49706d40d17bc500`，两份 ArkWeb 源字节一致；API 26 手机和平板模拟器均覆盖安装并通过原生发现、精确回复、返回保留查询和清除回首页。

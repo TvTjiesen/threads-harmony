@@ -41,10 +41,11 @@ test('native public reader calls only the fixed relay, bounds requests and close
     })
   };
   t.after(() => { delete globalThis.testThreadsHttp; });
-  assert.match((await model.requestThreadsPosts('账号昵称', true, '')).error, /用户名/);
+  assert.match((await model.requestThreadsPosts('账号昵称', '')).error, /用户名/);
+  assert.notEqual((await model.requestThreadsPosts('alice', 'after+/=')).error, '');
   assert.equal(requests.length, 0);
-  assert.equal((await model.requestThreadsPosts(' 猫 & # ', false, 'after+/=')).posts[0].id, post.id);
-  assert.equal(requests[0].url, 'http://127.0.0.1:18948/v1/public-posts?mode=search&q=%E7%8C%AB%20%26%20%23&cursor=after%2B%2F%3D');
+  assert.equal((await model.requestThreadsPosts(' @Alice ', '1234')).posts[0].id, post.id);
+  assert.equal(requests[0].url, 'http://127.0.0.1:18950/v1/public-posts?mode=profile&q=Alice&cursor=1234');
   const config = requests[0].options;
   assert.equal(config.method, 'GET');
   assert.equal(config.maxRedirects, 0);
@@ -53,8 +54,8 @@ test('native public reader calls only the fixed relay, bounds requests and close
   assert.equal(config.usingCache, false);
   assert.deepEqual(config.header, { Accept: 'application/json' });
   offline = true;
-  assert.match((await model.requestThreadsPosts(' @Alice ', true, '')).error, /无法连接开发中转/);
-  assert.equal(requests[1].url, 'http://127.0.0.1:18948/v1/public-posts?mode=profile&q=Alice');
+  assert.match((await model.requestThreadsPosts(' @Alice ', '')).error, /无法连接联邦开发中转/);
+  assert.equal(requests[1].url, 'http://127.0.0.1:18950/v1/public-posts?mode=profile&q=Alice');
   assert.equal(closed, 2);
 });
 
@@ -81,7 +82,7 @@ test('pagination errors preserve existing rows and cursor and can be retried wit
   assert.deepEqual(Array.from(pane.posts, row => row.id), ['post_1']);
   assert.deepEqual([pane.cursor, pane.notice, pane.appendNotice, pane.busy], ['next', '', '暂时未能读取', false]);
   await pane.load(true);
-  assert.deepEqual(calls, [['first', false, ''], ['first', false, 'next'], ['first', false, 'next']]);
+  assert.deepEqual(calls, [['first', ''], ['first', 'next'], ['first', 'next']]);
   assert.deepEqual(Array.from(pane.posts, row => row.id), ['post_1', 'post_2']);
   assert.deepEqual([pane.cursor, pane.appendNotice], ['', '']);
 });

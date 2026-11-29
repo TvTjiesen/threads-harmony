@@ -214,10 +214,10 @@ export struct DiscoveryPane {
     Column({ space: 4 }) {
       Divider().strokeWidth(0.5).color($r('app.color.timeline_border'))
       Button({ type: ButtonType.Normal }) {
-        Text('Threads 公开内容 · 开发联调').fontSize('14fp').wordBreak(WordBreak.BREAK_WORD)
-          .fontColor($r('app.color.timeline_text_secondary')).accessibilityLevel('no')
-      }.id('discovery-public-threads').buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minHeight: 48 })
-        .padding({ left: 8, right: 8, top: 8, bottom: 8 }).accessibilityText('Threads 公开内容，开发联调')
+        Text('Threads 公开作者 · 原生阅读').fontSize('14fp').wordBreak(WordBreak.BREAK_WORD)
+          .fontColor($r('app.color.timeline_text_primary')).accessibilityLevel('no')
+      }.id('discovery-public-threads').buttonStyle(ButtonStyleMode.NORMAL).constraintSize({ minHeight: 48 })
+        .padding({ left: 8, right: 8, top: 8, bottom: 8 }).accessibilityText('Threads 公开作者，原生阅读')
         .onClick(() => { this.searchController.stopEditing(); this.onPublicThreads(); })
     }.width('100%').alignItems(HorizontalAlign.Start)
   }

@@ -26,6 +26,22 @@ function decodeJson(text) {
   catch { return undefined; }
 }
 
+function decodeResponseShape(text) {
+  const parsed = decodeJson(text);
+  if (parsed !== undefined) { return shape(parsed); }
+  const lines = text.replace(/^\s*for\s*\(;;\);\s*/, '').replace(/\r?\n$/, '').split(/\r?\n/);
+  if (lines.length < 2 || lines.length > 128) { return undefined; }
+  const segments = [];
+  for (const line of lines) {
+    if (!line.trim()) { return undefined; }
+    let segment;
+    try { segment = JSON.parse(line); } catch { return undefined; }
+    if (segment === null || typeof segment !== 'object') { return undefined; }
+    segments.push(shape(segment));
+  }
+  return { segmentCount: segments.length, segments };
+}
+
 function pathTemplate(path) {
   const allowed = /^(api|v1|graphql|feed|text_post_app_timeline|text_post_app_following_timeline|text_feed|replies|users|search|fbsearch|topsearch_flat|media|like|unlike|configure_text_only_post|configure_text_post_app_feed|configure_text_post_app_sidecar|accounts|login|web_profile_info)$/;
   return '/' + path.split('/').filter(Boolean).map(segment => allowed.test(segment) ? segment : '{segment}').join('/');
@@ -68,8 +84,7 @@ export function inspectHar(har) {
     const content = entry.response?.content;
     let responseShape;
     if (content?.encoding !== 'base64' && typeof content?.text === 'string' && bytes(content.text) <= 2097152) {
-      const parsed = decodeJson(content.text);
-      if (parsed !== undefined) { responseShape = shape(parsed); }
+      responseShape = decodeResponseShape(content.text);
     }
     const method = entry.request?.method;
     const status = entry.response?.status;

@@ -59,6 +59,81 @@ test('encoded and invalid response bodies are omitted and malformed HAR fails wi
   assert.throws(()=>inspectHar({bad:'SECRET_INPUT'}),/^Error: invalid_har$/);
 });
 
+test('ordinary JSON keeps its response shape and schema, including pretty printed and prefixed bodies', () => {
+  for (const prefix of ['', 'for(;;);']) {
+    const row = entry('https://www.threads.com/graphql');
+    row.response.content.text = prefix + JSON.stringify({ data: [{ id: 'SECRET_ID' }] }, null, 2);
+    const report = inspectHar({ log: { entries: [row] } });
+    assert.equal(report.schemaVersion, 1);
+    assert.equal(report.requests[0].response.data.array, 1);
+    assert.equal(report.requests[0].response.data.item.id, 'string');
+    assert.equal(report.requests[0].response.segmentCount, undefined);
+  }
+});
+
+test('NDJSON returns only segment count and each segment shape, with optional prefix and final newline', () => {
+  for (const prefix of ['', 'for(;;);', ' \nfor(;;);\n']) {
+    for (const newline of ['\n', '\r\n']) {
+      const row = entry('https://www.threads.com/graphql');
+      row.response.content.text = prefix + [
+        JSON.stringify({ data: { id: 'SECRET_ID', text: 'SECRET_BODY' } }),
+        JSON.stringify([{ items: [{ caption: { text: 'SECRET_POST' } }], path: ['SECRET_PATH'], label: 'SECRET_LABEL' }])
+      ].join(newline) + newline;
+      const response = inspectHar({ log: { entries: [row] } }).requests[0].response;
+      assert.deepEqual(Object.keys(response), ['segmentCount', 'segments']);
+      assert.equal(response.segmentCount, 2);
+      assert.equal(response.segments[0].data.id, 'string');
+      assert.equal(response.segments[1].array, 1);
+      assert.equal(response.segments[1].item.items.item.caption.text, 'string');
+      assert.doesNotMatch(JSON.stringify(response), /SECRET_/);
+    }
+  }
+});
+
+test('NDJSON rejects malformed tails, empty lines and scalar or null segments without partial output', () => {
+  const good = JSON.stringify({ data: { id: 'SECRET_ID' } });
+  for (const body of [
+    good + '\n{"data":"SECRET_UNFINISHED',
+    good + '\n' + good + '\nSECRET_TAIL',
+    good + '\n\n' + good,
+    good + '\n' + good + '\n\n',
+    ...['null', 'true', '42', '"SECRET_SCALAR"'].map(tail => good + '\n' + tail),
+    good + '\nfor(;;);' + good
+  ]) {
+    const row = entry('https://www.threads.com/graphql');
+    row.response.content.text = body;
+    const report = inspectHar({ log: { entries: [row] } });
+    assert.equal(report.requests[0].response, undefined);
+    assert.doesNotMatch(JSON.stringify(report), /SECRET_/);
+  }
+});
+
+test('NDJSON admits at most 128 segments and keeps response encoding and byte limits', () => {
+  const row = entry('https://www.threads.com/graphql');
+  const segment = JSON.stringify({ data: { count: 123 } });
+  row.response.content.text = Array(128).fill(segment).join('\n');
+  assert.equal(inspectHar({ log: { entries: [row] } }).requests[0].response.segmentCount, 128);
+  row.response.content.text += '\n' + segment;
+  assert.equal(inspectHar({ log: { entries: [row] } }).requests[0].response, undefined);
+  row.response.content = { encoding: 'base64', text: segment + '\n' + segment };
+  assert.equal(inspectHar({ log: { entries: [row] } }).requests[0].response, undefined);
+  row.response.content = { text: JSON.stringify({ text: 'x'.repeat(2097152) }) + '\n' + segment };
+  assert.equal(inspectHar({ log: { entries: [row] } }).requests[0].response, undefined);
+});
+
+test('streaming reports never expose headers, URLs, cookies, arbitrary keys or scalar payload values', () => {
+  const row = entry('https://www.threads.com/graphql/SECRET_PATH?token=SECRET_URL_TOKEN');
+  row.response.content.text = 'for(;;);' + [
+    { data: { id: 'SECRET_ID', url: 'https://SECRET_HOST/SECRET_MEDIA', text: 'SECRET_BODY', SECRET_KEY: 'SECRET_VALUE', cookies: 'SECRET_COOKIE', headers: { Cookie: 'SECRET_COOKIE' } } },
+    { errors: [{ text: 'SECRET_ERROR' }], extensions: { label: 'SECRET_LABEL' }, path: ['SECRET_PATH'], count: 987654321 }
+  ].map(segment => JSON.stringify(segment)).join('\n');
+  const report = inspectHar({ log: { entries: [row] } });
+  assert.equal(report.requests[0].response.segmentCount, 2);
+  assert.equal(report.requests[0].response.segments[0].data.url, 'string');
+  assert.equal(report.requests[0].response.segments[1].count, 'number');
+  assert.doesNotMatch(JSON.stringify(report), /SECRET_|https:|987654321|Cookie|headers|cookies/);
+});
+
 test('CLI writes only a new separate output and never overwrites source or existing output', () => withTemp(dir => {
   const input=join(dir,'private.har'); const output=join(dir,'metadata.json');
   const source=JSON.stringify({log:{entries:[entry('https://www.threads.com/graphql') ]}});

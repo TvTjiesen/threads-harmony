@@ -2,6 +2,8 @@
 
 ## 当前阶段
 
+**三节点联邦公开内容扩展（`native-federated-coverage`）**：隔离候选把原生公开作者读取扩展为 `mastodon.social`、`fosstodon.org`、`social.vivaldi.net` 三节点合并，按 Threads 原帖链接跨节点去重、分别维护分页游标并显示来源/部分失败。手机模拟器无 HDC 反向中转时已经实读到 `social.vivaldi.net` 上 `@threads` 正文；这不能证明另外两节点媒体/详情链路，也不能称官网全站。三节点前四页快照 union：`@threads` 80、`@mosseri` 87、`@zuck` 85；深页历史样本约 2.7 千唯一链接，具有延迟且会遗漏。最终 Node 回归 216/216；E 盘 clean 实编签装并在 API 26 手机模拟器覆盖启动，详情与正文同源；固定提交与推送已完成。Meta 官方搜索/资料发现权限当前说明不适用于消费者应用，故本客户端未使用这些令牌或私有接口；账号关注流、推荐和写入能力仍不可用。见[多节点覆盖边界](docs/multi-node-coverage.md)。
+
 **真实公开作者 · 原生订阅与详情（`native-federated-reader`）。** 手机模拟器已读到 `@threads` 与 `@mosseri` 的真实帖子并合流，重启后保留两个本机订阅；帖子详情独立读取该节点收到的公开 Threads 直接回复。原生组件负责显示，官网仍是独立入口。当前测试网络设备直连失败，已验证通路使用显式开发中转；未联邦内容、登录账号功能及独立部署未验或未支持。见[联邦开发说明](docs/native-federated-threads.md)。
 **分屏与网页接力（`native-physical-readiness`）。** 平板模拟器系统分屏通过底栏几何与原生发现主链；搜索无结果时将长查询和建议分开。ArkWeb 只在错误与当前主框架 URL 对得上时更新失败接力，不沿用站外拦截前的帖子；证书错误仍取消。实体键鼠、折展、同帖实网故障接力、正式帧指标与 Meta 授权不算已验。见[本轮证据](docs/physical-readiness.md)与[测试矩阵](TEST-MATRIX.md)。
 

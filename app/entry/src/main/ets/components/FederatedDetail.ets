@@ -1,12 +1,13 @@
 import { common } from '@kit.AbilityKit';
 import { federatedMediaSource, isOfficialPostLink, isPublicMediaUrl, PublicDiscussion, PublicMedia, PublicPost,
   requestRelayDiscussion } from '../model/ThreadsReader';
-import { requestDirectThreadsDiscussion } from '../model/ThreadsFederation';
+import { requestDirectThreadsDiscussionFromNode } from '../model/ThreadsFederation';
 
 interface FederatedAttachment {
   key: string;
   media: PublicMedia;
   relay: boolean;
+  source: string;
 }
 
 @Component
@@ -14,6 +15,7 @@ struct FederatedImage {
   @Prop uri: string = '';
   @Prop relay: boolean = false;
   @Prop label: string = '';
+  @Prop source: string = 'mastodon.social';
   @State private failed: boolean = false;
   @State private loaded: boolean = false;
   private mounted: boolean = false;
@@ -29,7 +31,7 @@ struct FederatedImage {
   build() {
     Stack() {
       if (!this.failed && isPublicMediaUrl(this.uri)) {
-        Image(federatedMediaSource(this.uri, this.relay)).id(this.loaded ? 'federated-image-ready' : 'federated-image-loading')
+        Image(federatedMediaSource(this.uri, this.relay, this.source)).id(this.loaded ? 'federated-image-ready' : 'federated-image-loading')
           .width('100%').height('100%').objectFit(ImageFit.Contain)
           .accessibilityText(this.label || '帖子图片').onError(() => { this.imageFailed(); })
           .onComplete((event) => { this.imageCompleted(event?.loadingStatus); })
@@ -44,6 +46,7 @@ struct FederatedImage {
 export struct FederatedDetail {
   @Prop post: PublicPost = { id: '', username: '', text: '', permalink: '', timestamp: '', mediaType: '' };
   @Prop relay: boolean = false;
+  @Prop source: string = 'mastodon.social';
   @StorageProp('timelineAppForeground') @Watch('foregroundChanged') private foreground: boolean = false;
   onClose: () => void = () => {};
   @State private replies: PublicPost[] = [];
@@ -76,7 +79,7 @@ export struct FederatedDetail {
     this.discussionError = '';
     try {
       const result: PublicDiscussion = this.relay ? await requestRelayDiscussion(this.post.id) :
-        await requestDirectThreadsDiscussion(this.post.id);
+        await requestDirectThreadsDiscussionFromNode(this.post.id, this.post.source ?? this.source);
       if (current === this.requestVersion) { this.replies = result.posts; this.discussionError = result.error; }
     } catch (_error) {
       if (current === this.requestVersion) { this.discussionError = '未能读取公开讨论。'; }
@@ -95,18 +98,18 @@ export struct FederatedDetail {
   private currentAttachment(): FederatedAttachment[] {
     const media = this.post.media?.[this.mediaIndex];
     if (media === undefined) { return []; }
-    const key = JSON.stringify([this.post.id, String(this.mediaIndex), media.kind, media.url, media.preview,
+    const key = JSON.stringify([this.post.source ?? this.source, this.post.id, String(this.mediaIndex), media.kind, media.url, media.preview,
       String(this.relay)]);
-    return [{ key, media, relay: this.relay }];
+    return [{ key, media, relay: this.relay, source: this.post.source ?? this.source }];
   }
 
   @Builder
-  MediaContent(media: PublicMedia, relay: boolean) {
+  MediaContent(media: PublicMedia, relay: boolean, source: string) {
     if (media.kind === 'image') {
-      FederatedImage({ uri: media.url, relay, label: media.description })
+      FederatedImage({ uri: media.url, relay, label: media.description, source })
     } else if (media.kind === 'video' || media.kind === 'gifv') {
       if (this.playRequested && !this.videoFailed && this.foreground && isPublicMediaUrl(media.url)) {
-        Video({ src: federatedMediaSource(media.url, relay), controller: this.player }).id('federated-native-video')
+        Video({ src: federatedMediaSource(media.url, relay, source), controller: this.player }).id('federated-native-video')
           .width('100%').height(236).objectFit(ImageFit.Contain).controls(true).autoPlay(true).loop(false)
           .backgroundColor(Color.Black).onError(() => { this.videoFailed = true; this.stopVideo(); })
           .onStart(() => { if (!this.foreground) { this.stopVideo(); } })
@@ -116,7 +119,7 @@ export struct FederatedDetail {
           .fontColor($r('app.color.timeline_text_secondary'))
       } else {
         if (media.preview) {
-          FederatedImage({ uri: media.preview, relay, label: media.description || '视频封面' })
+          FederatedImage({ uri: media.preview, relay, label: media.description || '视频封面', source })
         }
         if (this.videoFailed) {
           Text('视频暂时无法播放，可重试或查看原帖。').id('federated-video-error')
@@ -156,7 +159,7 @@ export struct FederatedDetail {
             Text('@' + this.post.username).fontSize('17fp').fontWeight(FontWeight.Bold)
               .fontColor($r('app.color.timeline_text_primary'))
             if (this.post.timestamp) {
-              Text(this.post.timestamp.slice(0, 10) + ' · Threads 公开联邦').fontSize('13fp')
+              Text(this.post.timestamp.slice(0, 10) + ' · ' + (this.post.source ?? this.source)).fontSize('13fp')
                 .fontColor($r('app.color.timeline_text_secondary'))
             }
             if (this.post.text) {
@@ -165,7 +168,7 @@ export struct FederatedDetail {
             }
             // The key changes the native subtree, not just its source or inspector ID.
             ForEach(this.currentAttachment(), (attachment: FederatedAttachment) => {
-              this.MediaContent(attachment.media, attachment.relay)
+              this.MediaContent(attachment.media, attachment.relay, attachment.source)
             }, (attachment: FederatedAttachment) => attachment.key)
             if ((this.post.media?.length ?? 0) > 1) {
               Row({ space: 8 }) {

@@ -2,7 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { LengthMetrics } from '@kit.ArkUI';
 import { PublicPost, PublicPostPage, requestThreadsPosts } from '../model/ThreadsReader';
-import { requestDirectThreadsPosts } from '../model/ThreadsFederation';
+import { federatedPostKey, requestDirectThreadsPostsAll } from '../model/ThreadsFederation';
 import { AuthorCursor, AuthorPage, decodeFederatedAuthors, MAX_FEDERATED_AUTHORS, mergeFederatedBatch,
   normalizeFederatedAuthor } from '../model/FederatedFeed';
 
@@ -17,6 +17,7 @@ export struct ThreadsPublicPane {
   @State private combined: boolean = false;
   @State private authorCursors: AuthorCursor[] = [];
   @State private failedAuthors: string[] = [];
+  @State private partialAuthors: string[] = [];
   @State private query: string = '';
   @State private posts: PublicPost[] = [];
   @State private cursor: string = '';
@@ -65,6 +66,7 @@ export struct ThreadsPublicPane {
         this.posts = this.posts.filter((post: PublicPost) => post.username.toLowerCase() !== author);
         this.authorCursors = this.authorCursors.filter((item: AuthorCursor) => item.author !== author);
         this.failedAuthors = this.failedAuthors.filter((item: string) => item !== author);
+        this.partialAuthors = this.partialAuthors.filter((item: string) => item !== author);
       }
       this.subscriptionNotice = remove ? '已从本机订阅移除。' : '已添加到本机订阅。';
     } catch (_error) { this.subscriptionNotice = '未能保存本机订阅，请重试。'; }
@@ -72,12 +74,12 @@ export struct ThreadsPublicPane {
   }
 
   private async getPage(author: string, cursor: string, relay: boolean): Promise<PublicPostPage> {
-    return relay ? requestThreadsPosts(author, cursor) : requestDirectThreadsPosts(author, cursor);
+    return relay ? requestThreadsPosts(author, cursor) : requestDirectThreadsPostsAll(author, cursor);
   }
 
   private async getAuthorPage(author: string, cursor: string, relay: boolean): Promise<AuthorPage> {
     try { return { author: author, page: await this.getPage(author, cursor, relay) }; }
-    catch (_error) { return { author: author, page: { posts: [], nextCursor: '', error: '暂时无法读取。' } }; }
+    catch (_error) { return { author: author, page: { posts: [], nextCursor: cursor, error: '暂时无法读取。' } }; }
   }
 
   private async loadCombined(append: boolean): Promise<void> {
@@ -88,26 +90,28 @@ export struct ThreadsPublicPane {
     this.combined = true;
     this.notice = '';
     this.appendNotice = '';
-    const source = this.relay;
+    const relay = this.relay;
     const attempt = ++this.serial;
     const known = append ? this.authorCursors.slice() : [];
     const authors = this.subscriptions.filter((author: string) =>
       known.find((item: AuthorCursor) => item.author === author)?.finished !== true);
     const pages: AuthorPage[] = [];
     try {
-      for (let index = 0; index < authors.length; index += 2) {
-        const pending: Promise<AuthorPage>[] = authors.slice(index, index + 2).map((author: string) =>
-          this.getAuthorPage(author, known.find((item: AuthorCursor) => item.author === author)?.cursor ?? '', source));
+      for (let index = 0; index < authors.length; index += 1) {
+        const author = authors[index];
+        const pending: Promise<AuthorPage>[] = [this.getAuthorPage(author,
+          known.find((item: AuthorCursor) => item.author === author)?.cursor ?? '', relay)];
         const batch = await Promise.all(pending);
         if (attempt !== this.serial) { return; }
         pages.push(...batch);
       }
-      const allFailed = pages.length > 0 && pages.every((item: AuthorPage) => item.page.error !== '');
+      const allFailed = pages.length > 0 && pages.every((item: AuthorPage) => item.page.error !== '' && item.page.posts.length === 0);
       const next = mergeFederatedBatch(wasCombined ? this.posts : [], wasCombined ? this.authorCursors : [],
         pages, !append);
       this.posts = next.posts;
       this.authorCursors = next.cursors;
       this.failedAuthors = next.failedAuthors;
+      this.partialAuthors = next.partialAuthors;
       this.hasResult = true;
       if (allFailed && this.posts.length === 0) { this.notice = pages[0].page.error; }
     } finally { if (attempt === this.serial) { this.busy = false; } }
@@ -133,6 +137,7 @@ export struct ThreadsPublicPane {
     this.appendNotice = '';
     this.authorCursors = [];
     this.failedAuthors = [];
+    this.partialAuthors = [];
     this.combined = false;
     this.busy = false;
     this.hasResult = false;
@@ -150,21 +155,25 @@ export struct ThreadsPublicPane {
       this.posts = [];
       this.cursor = '';
       this.hasResult = false;
+      this.combined = false;
     }
     try {
       const page = await this.getPage(this.query, after, this.relay);
       if (attempt !== this.serial) { return; }
-      if (page.error) {
+      if (page.error && page.posts.length === 0) {
         if (append) { this.appendNotice = page.error; } else { this.notice = page.error; }
         return;
       }
       const combined = this.posts.slice();
       for (const item of page.posts) {
         if (combined.length >= 100) { break; }
-        if (!combined.some((existing: PublicPost) => existing.id === item.id)) { combined.push(item); }
+        const key = federatedPostKey(item);
+        if (!combined.some((existing: PublicPost) => federatedPostKey(existing) === key)) { combined.push(item); }
       }
       this.posts = combined;
-      this.cursor = combined.length < 100 && page.nextCursor !== after ? page.nextCursor : '';
+      const hasMoreFederatedNodes = page.nextCursor.split('|').some((part: string) => part.length > 0 && !part.endsWith('=-'));
+      this.cursor = page.nextCursor && hasMoreFederatedNodes && combined.length < 100 ? page.nextCursor : '';
+      if (page.error) { this.appendNotice = '部分联邦节点暂不可用；已显示其它节点的结果，可重试更多。'; }
       this.hasResult = true;
     } catch (_error) {
       if (attempt === this.serial) {
@@ -174,6 +183,13 @@ export struct ThreadsPublicPane {
     } finally {
       if (attempt === this.serial) { this.busy = false; }
     }
+  }
+
+  private partialSummary(): string {
+    const unavailable = this.failedAuthors.map((author: string) => '@' + author);
+    const partial = this.partialAuthors.filter((author: string) => !this.failedAuthors.includes(author))
+      .map((author: string) => '@' + author + '（部分节点失败）');
+    return '暂未完整读取：' + unavailable.concat(partial).join('、');
   }
 
   @Builder
@@ -186,7 +202,7 @@ export struct ThreadsPublicPane {
       Column({ space: 4 }) {
         Text('联邦公开内容 · 原生阅读').fontSize('15fp').fontWeight(FontWeight.Medium)
           .width('100%').fontColor($r('app.color.timeline_text_primary'))
-        Text('只读已公开联邦且节点收到的帖子。本机订阅不是 Threads 账号关注，不包含全站推荐。')
+        Text('只读三个联邦节点已收到的公开 Threads 帖子合并结果；可能重复或遗漏，非官网全量。本机订阅不是账号关注。')
           .width('100%').fontSize('14fp').fontColor($r('app.color.timeline_text_secondary'))
           .wordBreak(WordBreak.BREAK_WORD)
       }.id('threads-public-source').width('100%').alignItems(HorizontalAlign.Start)
@@ -195,7 +211,7 @@ export struct ThreadsPublicPane {
         Button(this.relay ? '切回设备直连' : '切换开发中转').id('federated-switch-source')
           .buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minHeight: 48 })
           .onClick(() => this.selectSource(!this.relay))
-        Text(this.relay ? '开发中转（仅调试）' : '设备直连 mastodon.social').id('federated-source-mode')
+        Text(this.relay ? '开发中转（仅调试）' : '设备直连 3 个公开联邦节点').id('federated-source-mode')
           .fontSize('13fp').fontColor($r('app.color.timeline_text_secondary'))
       }.width('100%')
       Button('试读 @threads').id('threads-public-example').buttonStyle(ButtonStyleMode.TEXTUAL)
@@ -241,8 +257,8 @@ export struct ThreadsPublicPane {
       if (this.combined) {
         Text('本机订阅时间线').id('federated-feed-title').fontSize('21fp').fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.timeline_text_primary'))
-        if (this.failedAuthors.length > 0) {
-          Text('暂未读到：' + this.failedAuthors.map((author: string) => '@' + author).join('、'))
+        if (this.failedAuthors.length > 0 || this.partialAuthors.length > 0) {
+          Text(this.partialSummary())
             .id('federated-partial').fontSize('14fp').fontColor($r('app.color.timeline_text_secondary'))
         }
       }
@@ -252,14 +268,14 @@ export struct ThreadsPublicPane {
   @Builder
   PostRow(post: PublicPost) {
     Column({ space: 7 }) {
-      Text('@' + post.username).id('federated-author-' + post.id).fontSize('16fp').fontWeight(FontWeight.Bold).fontColor($r('app.color.timeline_text_primary'))
+      Text('@' + post.username).id('federated-author-' + (post.source && post.source !== 'mastodon.social' ? post.source + '-' : '') + post.id).fontSize('16fp').fontWeight(FontWeight.Bold).fontColor($r('app.color.timeline_text_primary'))
       if (post.timestamp.length >= 10) {
         Text(post.timestamp.slice(0, 10)).fontSize('12fp').fontColor($r('app.color.timeline_text_secondary'))
       }
-      Text(post.text || '此帖没有可显示的正文。').id('federated-body-' + post.id).width('100%').wordBreak(WordBreak.BREAK_WORD)
+      Text(post.text || '此帖没有可显示的正文。').id('federated-body-' + (post.source && post.source !== 'mastodon.social' ? post.source + '-' : '') + post.id).width('100%').wordBreak(WordBreak.BREAK_WORD)
         .fontSize('16fp').fontColor($r('app.color.timeline_text_body'))
       Button((post.media?.length ?? 0) > 0 ? '详情与媒体' : '查看公开详情')
-        .id('federated-open-post-' + post.id).buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minHeight: 48 })
+        .id('federated-open-post-' + (post.source && post.source !== 'mastodon.social' ? post.source + '-' : '') + post.id).buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minHeight: 48 })
         .fontColor($r('app.color.timeline_text_primary')).onClick(() => this.onOpen(post, this.relay))
       Divider().color($r('app.color.timeline_border'))
     }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 8, bottom: 7 })
@@ -271,8 +287,8 @@ export struct ThreadsPublicPane {
         ListItem() { this.ReaderHeader() }
         ForEach(this.posts, (post: PublicPost) => {
           ListItem() { this.PostRow(post) }
-        }, (post: PublicPost) => post.id)
-        if (this.combined ? this.canAppendCombined() : this.cursor.length > 0) {
+        }, (post: PublicPost) => (post.source ?? 'mastodon.social') + ':' + post.id)
+        if (this.combined ? this.canAppendCombined() : this.cursor.length > 0 || this.appendNotice.length > 0 && this.cursor.indexOf('=') >= 0) {
           ListItem() {
             Column({ space: 4 }) {
               if (this.appendNotice) {

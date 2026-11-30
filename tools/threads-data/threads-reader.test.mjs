@@ -74,7 +74,7 @@ function makePane(requestThreadsPosts) {
     .replace(/^import\s+[^;]+;\r?\n/gm, '').replace(/^@Component\r?\n/m, '')
     .replace('export struct ThreadsPublicPane', 'class ThreadsPublicPane').replace(/@State /g, '');
   const Pane = runInNewContext(stripTypeScriptTypes(`${methods}\n}\nThreadsPublicPane;`), {
-    requestThreadsPosts, requestDirectThreadsPosts: requestThreadsPosts, SearchController: class { stopEditing() {} }
+    requestThreadsPosts, requestDirectThreadsPosts: requestThreadsPosts, requestDirectThreadsPostsAll: requestThreadsPosts, federatedPostKey: (row) => row.permalink, SearchController: class { stopEditing() {} }
   });
   const pane = new Pane();
   pane.query = 'first';
@@ -82,16 +82,17 @@ function makePane(requestThreadsPosts) {
 }
 
 test('pagination errors preserve existing rows and cursor and can be retried without duplicates', async () => {
-  const other = { ...post, id: 'post_2' }, calls = [];
-  const results = [{ posts: [post], nextCursor: 'next' }, { error: '暂时未能读取' },
+  const other = { ...post, id: 'post_2', permalink: 'https://www.threads.com/@first/post/Second' }, calls = [];
+  const cursor = 'mastodon.social=123|fosstodon.org=-|social.vivaldi.net=-';
+  const results = [{ posts: [post], nextCursor: cursor }, { posts: [post], nextCursor: cursor, error: '部分公开联邦节点暂不可用。' },
     { posts: [post, other], nextCursor: '' }];
   const pane = makePane(async (...args) => { calls.push(args); return results.shift(); });
   await pane.load(false);
   await pane.load(true);
   assert.deepEqual(Array.from(pane.posts, row => row.id), ['post_1']);
-  assert.deepEqual([pane.cursor, pane.notice, pane.appendNotice, pane.busy], ['next', '', '暂时未能读取', false]);
+  assert.deepEqual([pane.cursor, pane.notice, pane.appendNotice, pane.busy], [cursor, '', '部分联邦节点暂不可用；已显示其它节点的结果，可重试更多。', false]);
   await pane.load(true);
-  assert.deepEqual(calls, [['first', ''], ['first', 'next'], ['first', 'next']]);
+  assert.deepEqual(calls, [['first', ''], ['first', cursor], ['first', cursor]]);
   assert.deepEqual(Array.from(pane.posts, row => row.id), ['post_1', 'post_2']);
   assert.deepEqual([pane.cursor, pane.appendNotice], ['', '']);
 });

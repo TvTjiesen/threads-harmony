@@ -1,4 +1,5 @@
 import type { PublicPost, PublicPostPage } from './ThreadsReader';
+import { federatedCursorHasMore, federatedPostKey } from './ThreadsFederation';
 
 export const MAX_FEDERATED_AUTHORS = 6;
 export interface AuthorCursor {
@@ -14,6 +15,7 @@ export interface FederatedBatch {
   posts: PublicPost[];
   cursors: AuthorCursor[];
   failedAuthors: string[];
+  partialAuthors: string[];
 }
 
 export function normalizeFederatedAuthor(input: string): string {
@@ -42,6 +44,7 @@ export function mergeFederatedBatch(prior: PublicPost[], previous: AuthorCursor[
   const byPost = new Map<string, PublicPost>();
   const cursors = new Map<string, AuthorCursor>();
   const failedAuthors: string[] = [];
+  const partialAuthors: string[] = [];
   const refreshed = new Set<string>();
   if (refresh) {
     for (const entry of pages) {
@@ -49,25 +52,30 @@ export function mergeFederatedBatch(prior: PublicPost[], previous: AuthorCursor[
     }
   }
   for (const item of prior) {
-    if (!refreshed.has(item.username.toLowerCase())) { byPost.set(item.id, item); }
+    const key = federatedPostKey(item);
+    if (!refreshed.has(item.username.toLowerCase())) { byPost.set(key, item); }
   }
   for (const state of previous) { cursors.set(state.author, state); }
   for (const entry of pages) {
     const old = cursors.get(entry.author);
-    if (entry.page.error) {
+    if (entry.page.error && entry.page.posts.length === 0) {
       failedAuthors.push(entry.author);
       if (!old) { cursors.set(entry.author, { author: entry.author, cursor: '', finished: false }); }
       continue;
     }
+    if (entry.page.error) { partialAuthors.push(entry.author); }
     for (const item of entry.page.posts) {
-      if (item.username.toLowerCase() === entry.author) { byPost.set(item.id, item); }
+      if (item.username.toLowerCase() === entry.author) {
+        byPost.set(federatedPostKey(item), item);
+      }
     }
-    const next = entry.page.nextCursor;
+      const next = entry.page.nextCursor;
     cursors.set(entry.author, { author: entry.author, cursor: next,
-      finished: !next || (!refresh && next === old?.cursor) });
+      finished: !federatedCursorHasMore(next) || (!refresh && next === old?.cursor) });
   }
   const posts = Array.from(byPost.values());
   posts.sort((left: PublicPost, right: PublicPost): number =>
     right.timestamp.localeCompare(left.timestamp) || right.id.length - left.id.length || right.id.localeCompare(left.id));
-  return { posts: posts.slice(0, 120), cursors: Array.from(cursors.values()), failedAuthors: failedAuthors };
+  return { posts: posts.slice(0, 120), cursors: Array.from(cursors.values()), failedAuthors: failedAuthors,
+    partialAuthors: partialAuthors };
 }

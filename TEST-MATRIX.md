@@ -1,5 +1,12 @@
 # 设备与测试矩阵
 
+## 三节点联邦公开内容扩展（候选 `native-federated-coverage`）
+
+- Node 216/216；最终源码 E 盘 clean 12.956 s，`CompileArkTS` 7.780 s、`SignHap` 1.487 s。签名 HAP 1,833,218 B，SHA-256 `eaa4f2bf3e4c0e95d9fc8797ebaa8909faa133786d9cf9511b6a6b93bd5cfe9b`。已在 API 26 手机模拟器覆盖安装并启动；本地候选完成，尚待固定提交。
+- 手机模拟器 127.0.0.1:5555 已覆盖安装，在反向转发列表为空时原生读取到 `social.vivaldi.net` 的 `@threads` 真实公开正文。按同一节点打开了原帖详情；该帖子当时没有可显示的公开直接回复。**本轮设备只验证到 Vivaldi 来源文字及其详情外壳，不代表另两个节点、图片/视频或回复已在这条直连链路下通过。** `C:/tmp/threads-photo-evidence/federated-coverage-vivaldi-detail.jpeg` 为本轮设备图。
+- 经现有开发机出网，无凭据前三节点各4页快照按官方链接去重：`@threads` 80、`@mosseri` 87、`@zuck` 85；更深历史快照跨节点约2724条公开链接，非实时、会遗漏，不是全站计数。Meta 搜索／资料发现 API 未授权且控制台用途限制不适用于消费者应用；本候选不取令牌。
+
+
 状态：未测 / 通过 / 失败 / 不支持。模拟器与硬件分别记录，不把“未测”标作支持。
 
 ## Threads 公开联邦订阅、媒体与讨论（`native-federated-reader`）

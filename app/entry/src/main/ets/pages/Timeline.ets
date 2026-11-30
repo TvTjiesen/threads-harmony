@@ -194,6 +194,7 @@ struct Timeline {
   @State private playerVideo: PostVideoAttachment | undefined = undefined;
   @State private publicDetailPost: PublicPost | undefined = undefined;
   @State private publicDetailRelay: boolean = false;
+  @State private publicDetailSource: string = 'mastodon.social';
   @State private videoDestinationVisible: boolean = false;
   @StorageProp('timelineAppForeground') private appForeground: boolean = false;
   @State private postDraftReady: boolean = false;
@@ -862,11 +863,12 @@ struct Timeline {
     this.detailPaths.pushPath({ name: PUBLIC_THREADS, onPop: () => this.onPageShow() }, this.allowsMotionFeedback());
   }
 
-  private openFederatedPost(post: PublicPost, relay: boolean): void {
+  private openFederatedPost(post: PublicPost, relay: boolean, source: string): void {
     const paths = this.detailPaths.getAllPathName();
     if (paths.length !== 1 || paths[0] !== PUBLIC_THREADS) { return; }
     this.publicDetailPost = post;
     this.publicDetailRelay = relay;
+    this.publicDetailSource = source;
     this.detailPaths.pushPath({ name: PUBLIC_THREAD_DETAIL }, this.allowsMotionFeedback());
   }
 
@@ -2213,13 +2215,14 @@ struct Timeline {
     } else if (name === PUBLIC_THREADS) {
       NavDestination() {
         ThreadsPublicPane({ onClose: () => this.closePost(),
-          onOpen: (item: PublicPost, relay: boolean) => this.openFederatedPost(item, relay) })
+          onOpen: (item: PublicPost, relay: boolean) => this.openFederatedPost(item, relay, item.source ?? 'mastodon.social') })
       }.hideTitleBar(true).backgroundColor($r('app.color.timeline_surface'))
         .onBackPressed(() => { this.closePost(); return true; })
     } else if (name === PUBLIC_THREAD_DETAIL) {
       NavDestination() {
         if (this.publicDetailPost !== undefined) {
-          FederatedDetail({ post: this.publicDetailPost, relay: this.publicDetailRelay, onClose: () => this.closePost() })
+          FederatedDetail({ post: this.publicDetailPost, relay: this.publicDetailRelay, source: this.publicDetailSource,
+            onClose: () => this.closePost() })
         }
       }.hideTitleBar(true).backgroundColor($r('app.color.timeline_surface'))
         .onBackPressed(() => { this.closePost(); return true; })

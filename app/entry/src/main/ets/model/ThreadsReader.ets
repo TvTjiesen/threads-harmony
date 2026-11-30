@@ -1,6 +1,7 @@
 import { http } from '@kit.NetworkKit';
 
 const RELAY_ORIGIN = 'http://127.0.0.1:18950';
+const FEDERATED_MEDIA_HOSTS = ['files.mastodon.social', 'cdn.fosstodon.org', 'social-cdn.vivaldi.net'];
 const RELAY_URL = RELAY_ORIGIN + '/v1/public-posts';
 const PAGE_LIMIT = 25;
 const CURSOR_LIMIT = 2048;
@@ -15,14 +16,17 @@ export interface PublicMedia {
 export interface PublicDiscussion {
   posts: PublicPost[];
   error: string;
+  source?: string;
 }
 
 export function isPublicMediaUrl(url: string): boolean {
-  return url.length <= 512 && /^https:\/\/files\.mastodon\.social\/(?:cache\/)?media_attachments\/files\/(?:[0-9]{3}\/){1,8}(?:original|small)\/[A-Za-z0-9_-]{1,100}\.(?:jpe?g|png|webp|gif|avif|mp4|webm|mov|m4v|mp3|ogg|oga|opus|wav|aac|m4a|flac)(?![\s\S])/.test(url);
+  if (url.length > 512) { return false; }
+  const match = /^https:\/\/([a-z0-9.-]{1,100})\/(?:cache\/)?media_attachments\/files\/(?:[0-9]{3}\/){1,8}(?:original|small)\/[A-Za-z0-9_-]{1,100}\.(?:jpe?g|png|webp|gif|avif|mp4|webm|mov|m4v|mp3|ogg|oga|opus|wav|aac|m4a|flac)(?![\s\S])/.exec(url);
+  return match !== null && FEDERATED_MEDIA_HOSTS.includes(match[1]);
 }
 
-export function federatedMediaSource(url: string, relay: boolean): string {
-  if (!isPublicMediaUrl(url)) { return ''; }
+export function federatedMediaSource(url: string, relay: boolean, source: string = 'mastodon.social'): string {
+  if (!isPublicMediaUrl(url) || !FEDERATED_MEDIA_HOSTS.some((host: string) => url.startsWith(`https://${host}/`))) { return ''; }
   return relay ? `${RELAY_ORIGIN}/v1/public-media?url=${encodeURIComponent(url)}` : url;
 }
 
@@ -47,12 +51,14 @@ export interface PublicPost {
   timestamp: string;
   mediaType: string;
   media?: PublicMedia[];
+  source?: string;
 }
 
 export interface PublicPostPage {
   posts: PublicPost[];
   nextCursor: string;
   error: string;
+  source?: string;
 }
 
 interface RelayPage {

@@ -60,9 +60,9 @@ function gallery() {
 }
 
 test('gallery renders each attachment in its own native subtree, including video posters', () => {
-  assert.match(source, /ForEach\(this\.currentAttachment\(\), \(attachment: FederatedAttachment\) => \{\s*this\.MediaContent\(attachment\.media, attachment\.relay\)\s*\}, \(attachment: FederatedAttachment\) => attachment\.key\)/);
-  assert.match(source, /FederatedImage\(\{ uri: media\.url, relay, label: media\.description \}\)/);
-  assert.match(source, /FederatedImage\(\{ uri: media\.preview, relay, label: media\.description \|\| '视频封面' \}\)/);
+  assert.match(source, /ForEach\(this\.currentAttachment\(\), \(attachment: FederatedAttachment\) => \{\s*this\.MediaContent\(attachment\.media, attachment\.relay, attachment\.source\)\s*\}, \(attachment: FederatedAttachment\) => attachment\.key\)/);
+  assert.match(source, /FederatedImage\(\{ uri: media\.url, relay, label: media\.description, source \}\)/);
+  assert.match(source, /FederatedImage\(\{ uri: media\.preview, relay, label: media\.description \|\| '视频封面', source \}\)/);
 
   const { detail, render } = gallery();
   const a = render();

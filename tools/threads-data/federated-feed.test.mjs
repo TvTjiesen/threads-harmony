@@ -4,7 +4,9 @@ import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
 
 const source = readFileSync(new URL('../../app/entry/src/main/ets/model/FederatedFeed.ets', import.meta.url), 'utf8');
-const { decodeFederatedAuthors, mergeFederatedBatch } = await import(`data:text/javascript,${encodeURIComponent(stripTypeScriptTypes(source))}`);
+const federation = readFileSync(new URL('../../app/entry/src/main/ets/model/ThreadsFederation.ets', import.meta.url), 'utf8');
+const localModule = `data:text/javascript,${encodeURIComponent(stripTypeScriptTypes(federation).replace(/^import .*\n/gm, ''))}`;
+const { decodeFederatedAuthors, mergeFederatedBatch } = await import(`data:text/javascript,${encodeURIComponent(stripTypeScriptTypes(source).replace("'./ThreadsFederation'", JSON.stringify(localModule)))}`);
 const post = (id, username, timestamp) => ({ id, username, timestamp });
 const page = (author, posts, nextCursor = '', error = '') => ({ author, page: { posts, nextCursor, error } });
 

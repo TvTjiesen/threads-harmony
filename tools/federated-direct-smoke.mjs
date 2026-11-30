@@ -10,13 +10,13 @@ and no existing results. Taps only “试读 @threads” once. Does not select t
 start apps, change settings, add subscriptions or log account data, post text or raw device output.
 A PASS covers the native public list only, not media, replies, or Windows-independent device setup.
 `;
-const SOURCE = '设备直连 mastodon.social';
+const SOURCE = '设备直连 3 个公开联邦节点';
 const EMPTY = '这个联邦节点没有找到该作者的公开帖子。';
 const NO_BODY = '此帖没有可显示的正文。';
-const POST = /^federated-body-([1-9]\d{0,19})$/;
+const POST = /^federated-body-(?:(mastodon\.social|fosstodon\.org|social\.vivaldi\.net)-)?([1-9]\d{0,19})$/;
 const NEGATIVE = /^(?:\[fail\]|error\b|failed\b|fail:)/mi;
 const unique = (nodes, id) => {
-  const rows = nodes.filter(node => node.id === id);
+  const rows = nodes.filter(node => node?.id === id);
   return rows.length === 1 ? rows[0] : undefined;
 };
 const label = (node, value) => node?.text === value || node?.description === value;
@@ -31,10 +31,11 @@ export function directOutcome(nodes) {
   if (nodes.some(node => label(node, EMPTY))) return 'empty';
   const posts = nodes.filter(node => POST.test(node.id));
   return posts.some(node => {
-    const id = POST.exec(node.id)[1];
+    const [, rawSource, id] = POST.exec(node.id);
+    const source = rawSource ?? 'mastodon.social';
     const text = typeof node.text === 'string' ? node.text.trim() : '';
     return unique(nodes, node.id) === node && text !== '' && text !== NO_BODY &&
-      label(unique(nodes, `federated-author-${id}`), '@threads');
+      label(unique(nodes, `federated-author-${source === 'mastodon.social' ? '' : source + '-'}${id}`), '@threads');
   }) ? 'post' : 'waiting';
 }
 

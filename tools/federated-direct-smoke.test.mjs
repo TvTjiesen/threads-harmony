@@ -4,7 +4,7 @@ import { directOutcome, main, uiSmoke } from './federated-direct-smoke.mjs';
 
 const rect = { left: 20, top: 50, right: 100, bottom: 100 };
 const example = { id: 'threads-public-example', text: '试读 @threads', rect };
-const direct = [{ id: 'threads-public-list' }, { id: 'federated-source-mode', text: '设备直连 mastodon.social' }];
+const direct = [{ id: 'threads-public-list' }, { id: 'federated-source-mode', text: '设备直连 3 个公开联邦节点' }];
 const privateText = 'raw fixture data must not appear in logs';
 const result = [{ id: 'federated-author-123', text: '@threads' }, { id: 'federated-body-123', text: privateText }];
 

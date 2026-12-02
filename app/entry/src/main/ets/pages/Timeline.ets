@@ -18,6 +18,7 @@ import { ActivityEntry, ActivityPane } from '../components/ActivityPane';
 import { AuthorPane } from '../components/AuthorPane';
 import { ConversationPane, ConversationReply } from '../components/ConversationPane';
 import { DiscoveryAuthor, DiscoveryPane } from '../components/DiscoveryPane';
+import { EditorDecision } from '../components/EditorDecision';
 import { IdentityEditor, LibraryHub } from '../components/LibraryHub';
 import { ReadingTabs } from '../components/ReadingTabs';
 import { SettingsPane } from '../components/SettingsPane';
@@ -2129,19 +2130,6 @@ struct Timeline {
   }
 
   @Builder
-  EditorDecision(onContinue: () => void, onDiscard: () => void) {
-    Column({ space: 8 }) {
-      Text('放弃未保存的修改？').fontSize(17).fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.timeline_text_primary'))
-      Button('继续编辑').constraintSize({ minHeight: 48 })
-        .backgroundColor($r('app.color.timeline_action')).fontColor($r('app.color.timeline_on_action'))
-        .onClick(() => onContinue())
-      Button('放弃修改并返回').constraintSize({ minHeight: 48 }).buttonStyle(ButtonStyleMode.TEXTUAL)
-        .fontColor($r('app.color.timeline_text_body')).onClick(() => onDiscard())
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(20)
-  }
-
-  @Builder
   PostEditorContent() {
     Scroll() {
       Column({ space: 14 }) {
@@ -2151,7 +2139,10 @@ struct Timeline {
         Text('只修改首段正文；后续段落、附件、讨论和互动会保留。')
           .fontSize(14).fontColor($r('app.color.timeline_text_secondary'))
         if (this.editConfirmLeave) {
-          this.EditorDecision(() => { this.editConfirmLeave = false; }, () => this.leaveComposer())
+          EditorDecision({
+            onContinue: () => { this.editConfirmLeave = false; },
+            onDiscard: () => this.leaveComposer()
+          })
         } else {
           TextArea({ text: this.editBody, placeholder: '帖子正文' }).id('post-editor-input')
             .width('100%').constraintSize({ minHeight: 140, maxHeight: 260 }).maxLength(POST_DRAFT_LIMIT)
@@ -2241,7 +2232,10 @@ struct Timeline {
     } else if (name === IDENTITY_EDITOR) {
       NavDestination() {
         if (this.identityConfirmLeave) {
-          this.EditorDecision(() => { this.identityConfirmLeave = false; }, () => this.closePost())
+          EditorDecision({
+            onContinue: () => { this.identityConfirmLeave = false; },
+            onDiscard: () => this.closePost()
+          })
         } else {
           IdentityEditor({ name: this.identityName, bio: this.identityBio, busy: this.identityBusy, message: this.identityMessage,
             onName: (value: string) => { this.identityName = value; this.identityMessage = ''; },

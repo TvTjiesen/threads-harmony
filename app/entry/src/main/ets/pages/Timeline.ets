@@ -20,6 +20,7 @@ import { ConversationPane, ConversationReply } from '../components/ConversationP
 import { DiscoveryAuthor, DiscoveryPane } from '../components/DiscoveryPane';
 import { EditorDecision } from '../components/EditorDecision';
 import { IdentityEditor, LibraryHub } from '../components/LibraryHub';
+import { PostEditor } from '../components/PostEditor';
 import { ReadingTabs } from '../components/ReadingTabs';
 import { SettingsPane } from '../components/SettingsPane';
 import { ThreadsPublicPane } from '../components/ThreadsPublicPane';
@@ -2131,35 +2132,19 @@ struct Timeline {
 
   @Builder
   PostEditorContent() {
-    Scroll() {
-      Column({ space: 14 }) {
-        Button('返回').buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minHeight: 48 })
-          .fontColor($r('app.color.timeline_text_body')).onClick(() => this.requestPostEditorBack())
-        Text('编辑本机帖子').fontSize(26).fontWeight(FontWeight.Bold).fontColor($r('app.color.timeline_text_primary'))
-        Text('只修改首段正文；后续段落、附件、讨论和互动会保留。')
-          .fontSize(14).fontColor($r('app.color.timeline_text_secondary'))
-        if (this.editConfirmLeave) {
-          EditorDecision({
-            onContinue: () => { this.editConfirmLeave = false; },
-            onDiscard: () => this.leaveComposer()
-          })
-        } else {
-          TextArea({ text: this.editBody, placeholder: '帖子正文' }).id('post-editor-input')
-            .width('100%').constraintSize({ minHeight: 140, maxHeight: 260 }).maxLength(POST_DRAFT_LIMIT)
-            .fontSize(16).fontColor($r('app.color.timeline_text_body'))
-            .backgroundColor($r('app.color.timeline_surface_muted')).enabled(!this.libraryBusy)
-            .onChange((value: string) => { this.editBody = value; this.editMessage = ''; })
-          Text(this.editBody.length + ' / ' + POST_DRAFT_LIMIT).fontSize(13)
-            .fontColor($r('app.color.timeline_text_secondary'))
-          Button('保存修改').id('post-editor-save').width('100%').constraintSize({ minHeight: 48 })
-            .backgroundColor($r('app.color.timeline_action')).fontColor($r('app.color.timeline_on_action'))
-            .enabled(!this.libraryBusy && this.canSavePostEdit()).onClick(() => { this.savePostEdit(); })
-          if (this.editMessage) {
-            Text(this.editMessage).fontSize(14).fontColor($r('app.color.timeline_text_secondary'))
-          }
-        }
-      }.width('100%').constraintSize({ maxWidth: 640 }).alignItems(HorizontalAlign.Start).padding(18)
-    }.width('100%').height('100%').align(Alignment.Top).scrollBar(BarState.Auto)
+    PostEditor({
+      body: this.editBody,
+      bodyLimit: POST_DRAFT_LIMIT,
+      busy: this.libraryBusy,
+      canSave: this.canSavePostEdit(),
+      message: this.editMessage,
+      confirmLeave: this.editConfirmLeave,
+      onBack: () => this.requestPostEditorBack(),
+      onBodyChange: (value: string) => { this.editBody = value; this.editMessage = ''; },
+      onSave: () => { this.savePostEdit(); },
+      onContinue: () => { this.editConfirmLeave = false; },
+      onDiscard: () => this.leaveComposer()
+    })
   }
 
   @Builder

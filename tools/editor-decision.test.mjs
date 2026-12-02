@@ -3,9 +3,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const component = readFileSync(new URL('../app/entry/src/main/ets/components/EditorDecision.ets', import.meta.url), 'utf8');
+const postEditorComponent = readFileSync(new URL('../app/entry/src/main/ets/components/PostEditor.ets', import.meta.url), 'utf8');
 const timeline = readFileSync(new URL('../app/entry/src/main/ets/pages/Timeline.ets', import.meta.url), 'utf8');
-const postEditor = timeline.match(/^  PostEditorContent\(\) \{([\s\S]*?)^  \}/m)?.[1];
-const detailDestination = timeline.match(/^  DetailDestination\(name: string, post\?: MockPost\) \{([\s\S]*?)^  \}/m)?.[1];
 
 test('EditorDecision exposes its callbacks, confirmation copy, sizing, and color resources', () => {
   assert.match(component, /@Component\s+export\s+struct\s+EditorDecision\s*\{/);
@@ -22,16 +21,25 @@ test('EditorDecision exposes its callbacks, confirmation copy, sizing, and color
   }
 });
 
-test('Timeline imports the shared decision component and routes both editor leave confirmations', () => {
+test('PostEditor hosts the leave confirmation and delegates both decision callbacks', () => {
+  assert.match(postEditorComponent, /^import \{ EditorDecision \} from '\.\/EditorDecision';$/m);
+  assert.match(
+    postEditorComponent,
+    /if \(this\.confirmLeave\) \{\s*EditorDecision\(\{\s*onContinue:\s*\(\)\s*=>\s*this\.onContinue\(\),\s*onDiscard:\s*\(\)\s*=>\s*this\.onDiscard\(\)\s*\}\)/
+  );
+});
+
+test('Timeline keeps the IDENTITY_EDITOR leave confirmation and has no inline EditorDecision residue', () => {
   assert.match(timeline, /^import \{ EditorDecision \} from '\.\.\/components\/EditorDecision';$/m);
   assert.doesNotMatch(timeline, /@Builder\s+EditorDecision\s*\(/);
   assert.doesNotMatch(timeline, /^  EditorDecision\s*\(/m);
   assert.doesNotMatch(timeline, /^\s*(?:export\s+)?struct\s+EditorDecision\b/m);
   assert.doesNotMatch(timeline, /\bthis\.EditorDecision\s*\(/);
 
-  assert.ok(postEditor, 'PostEditorContent method is present');
-  assert.match(postEditor, /if \(this\.editConfirmLeave\) \{\s*EditorDecision\(\{[\s\S]*?onContinue:\s*\(\)\s*=>\s*\{\s*this\.editConfirmLeave\s*=\s*false;\s*\}[\s\S]*?onDiscard:\s*\(\)\s*=>\s*this\.leaveComposer\(\)/);
-
-  assert.ok(detailDestination, 'DetailDestination method is present');
-  assert.match(detailDestination, /if \(this\.identityConfirmLeave\) \{\s*EditorDecision\(\{[\s\S]*?onContinue:\s*\(\)\s*=>\s*\{\s*this\.identityConfirmLeave\s*=\s*false;\s*\}[\s\S]*?onDiscard:\s*\(\)\s*=>\s*this\.closePost\(\)/);
+  const identityBranch = timeline.match(/else if \(name === IDENTITY_EDITOR\) \{([\s\S]*?)\} else if \(name === POST_EDITOR\)/)?.[1];
+  assert.ok(identityBranch, 'IDENTITY_EDITOR branch is present');
+  assert.match(
+    identityBranch,
+    /if \(this\.identityConfirmLeave\) \{\s*EditorDecision\(\{[\s\S]*?onContinue:\s*\(\)\s*=>\s*\{\s*this\.identityConfirmLeave\s*=\s*false;\s*\}[\s\S]*?onDiscard:\s*\(\)\s*=>\s*this\.closePost\(\)/
+  );
 });

@@ -4,6 +4,7 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { PublicPost, PublicPostPage, requestThreadsPosts } from '../model/ThreadsReader';
 import { OfficialPostPage, OfficialProfilePage, requestOfficialPost, requestOfficialProfile } from '../model/OfficialThreadsReader';
 import { OfficialMedia } from './OfficialMedia';
+import { AccountFeedPane } from './AccountFeedPane';
 import { federatedPostKey, requestDirectThreadsPostsAll } from '../model/ThreadsFederation';
 import { AuthorCursor, AuthorPage, decodeFederatedAuthors, MAX_FEDERATED_AUTHORS, mergeFederatedBatch,
   normalizeFederatedAuthor } from '../model/FederatedFeed';
@@ -14,6 +15,7 @@ export struct ThreadsPublicPane {
   onOpen: (post: PublicPost, relay: boolean) => void = (_post: PublicPost, _relay: boolean) => {};
   @State private relay: boolean = false;
   @State private official: boolean = false;
+  @State private accountFeed: boolean = false;
   @State private officialDetailOpen: boolean = false;
   @State private officialPost: PublicPost = { id: '', username: '', text: '', permalink: '', timestamp: '', mediaType: '' };
   @State private officialReplies: PublicPost[] = [];
@@ -272,6 +274,9 @@ export struct ThreadsPublicPane {
         Button(!this.official ? '联邦公开' : '选择联邦公开').id('threads-source-federated')
           .buttonStyle(!this.official ? ButtonStyleMode.EMPHASIZED : ButtonStyleMode.TEXTUAL)
           .constraintSize({ minHeight: 48 }).onClick(() => this.selectOfficial(false))
+        Button(this.accountFeed ? '账号首页' : '选择账号首页').id('threads-source-account')
+          .buttonStyle(this.accountFeed ? ButtonStyleMode.EMPHASIZED : ButtonStyleMode.TEXTUAL)
+          .constraintSize({ minHeight: 48 }).onClick(() => { this.accountFeed = true; this.official = true; this.officialDetailOpen = false; this.clearResults(); })
       }.width('100%')
       if (!this.official) {
         Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8) } }) {
@@ -411,7 +416,12 @@ export struct ThreadsPublicPane {
   }
 
   build() {
-    if (this.official && this.officialDetailOpen) {
+    if (this.accountFeed && !this.officialDetailOpen) {
+      AccountFeedPane({
+        onClose: () => { this.accountFeed = false; },
+        onOpenPost: (post: PublicPost) => { this.official = true; this.openOfficialPost(post); }
+      })
+    } else if (this.official && this.officialDetailOpen) {
       this.OfficialDetail()
     } else {
       Column() {

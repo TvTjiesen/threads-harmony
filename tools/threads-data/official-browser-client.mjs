@@ -97,13 +97,19 @@ export function createOfficialBrowserClient({ entry, executablePath, profileDir,
     if (result?.isError) throw fault('upstream');
     return result;
   }
-  async function loadPage(input, { signal } = {}) {
-    if (!input || !['profile', 'post'].includes(input.scope) || typeof input.username !== 'string' ||
+  async function loadPage(input, { signal } = {}, feed = false) {
+    if (feed) {
+      if (!input || !['for_you', 'following'].includes(input.variant) ||
+        (input.cursor !== undefined && (typeof input.cursor !== 'string' || input.cursor.length > 512 || /[\x00-\x1f\x7f-\x9f]/.test(input.cursor))) ||
+        (input.paginationSource !== undefined && (typeof input.paginationSource !== 'string' || input.paginationSource.length > 128))) throw fault('invalid_input');
+      input = { variant: input.variant, cursor: input.cursor ?? '', paginationSource: input.paginationSource ?? '' };
+    } else if (!input || !['profile', 'post'].includes(input.scope) || typeof input.username !== 'string' ||
       !/^[A-Za-z0-9_.]{1,30}(?![\s\S])/.test(input.username) ||
       (input.scope === 'post' && (typeof input.code !== 'string' || !/^[A-Za-z0-9_-]{1,100}(?![\s\S])/.test(input.code)))) throw fault('invalid_input');
     await start();
     if (signal?.aborted) throw fault('timeout');
-    const url = `https://www.threads.com/@${input.username}` + (input.scope === 'post' ? `/post/${input.code}` : '');
+    const url = feed ? 'https://www.threads.com/' + (input.variant === 'following' ? 'following' : '') :
+      `https://www.threads.com/@${input.username}` + (input.scope === 'post' ? `/post/${input.code}` : '');
     let pageId;
     try {
       const opened = await call('new_page', { url, background: true, timeout: 40_000 }, signal);
@@ -116,13 +122,16 @@ export function createOfficialBrowserClient({ entry, executablePath, profileDir,
         pageId = Number(selected?.match(/^(\d+):/)?.[1]);
       }
       if (!Number.isInteger(pageId) || pageId < 1) throw fault('upstream');
-      const script = `() => { try { return { ok: true, page: (${extractOfficialPublicPage.toString()})(${JSON.stringify(input)}) }; } catch (error) { return { ok: false, code: ['invalid_input','unavailable','login_required','upstream'].includes(error?.message) ? error.message : 'upstream' }; } }`;
+      const extractor = feed ? (await import('./official-account-feed.mjs')).extractOfficialAccountFeedInBrowser : extractOfficialPublicPage;
+      const script = feed ? `async () => { try { return { ok: true, page: await (${extractor.toString()})(${JSON.stringify(input)}) }; } catch (error) { return { ok: false, code: ['invalid_input','unavailable','login_required','rate_limited','network','upstream'].includes(error?.message) ? error.message : 'upstream' }; } }` :
+        `() => { try { return { ok: true, page: (${extractOfficialPublicPage.toString()})(${JSON.stringify(input)}) }; } catch (error) { return { ok: false, code: ['invalid_input','unavailable','login_required','upstream'].includes(error?.message) ? error.message : 'upstream' }; } }`;
       const result = await call('evaluate_script', { pageId, function: script, waitForStableDom: false }, signal);
       const json = text(result).match(/```json\r?\n([\s\S]*?)\r?\n```/)?.[1];
       if (!json || Buffer.byteLength(json) > 256 * 1024) throw fault('upstream');
       let decoded;
       try { decoded = JSON.parse(json); } catch { throw fault('upstream'); }
-      if (!decoded?.ok) throw fault(['invalid_input', 'unavailable', 'login_required'].includes(decoded?.code) ? decoded.code : 'upstream');
+      if (!decoded?.ok) throw fault((feed ? ['invalid_input', 'unavailable', 'login_required', 'rate_limited', 'network'] :
+        ['invalid_input', 'unavailable', 'login_required']).includes(decoded?.code) ? decoded.code : 'upstream');
       return decoded.page;
     } finally {
       if (Number.isInteger(pageId) && pageId > 1 && !stopped) {
@@ -143,6 +152,11 @@ export function createOfficialBrowserClient({ entry, executablePath, profileDir,
     },
     load(input, options) {
       const task = tail.then(() => loadPage(input, options));
+      tail = task.catch(() => {});
+      return task;
+    },
+    loadFeed(input, { signal } = {}) {
+      const task = tail.then(() => loadPage(input, { signal }, true));
       tail = task.catch(() => {});
       return task;
     },

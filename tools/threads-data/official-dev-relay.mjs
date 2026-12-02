@@ -8,6 +8,7 @@ import { mkdtempSync } from 'node:fs';
 
 const ORIGIN = '127.0.0.1';
 const SOURCE = 'threads-public-web';
+const ACCOUNT_SOURCE = 'threads-account-web';
 const USER = /^[A-Za-z0-9_.]{1,30}(?![\s\S])/;
 const CODE = /^[A-Za-z0-9_-]{1,100}(?![\s\S])/;
 const FIELDS = ['id', 'username', 'text', 'permalink', 'timestamp', 'mediaType'];
@@ -44,14 +45,24 @@ function inputFrom(target) {
   if (target.length > 4096 || /[^\x21-\x7e]|#/.test(target)) throw fault('invalid_input');
   const [path, query, extra] = target.split('?');
   const scope = path === '/v1/official/profile' ? 'profile' : path === '/v1/official/post' ? 'post' :
-    path === '/v1/official/media' ? 'media' : '';
+    path === '/v1/official/media' ? 'media' : path === '/v1/official/account/feed' ? 'feed' : '';
   if (!scope) throw fault('unavailable');
   if (extra !== undefined || !query) throw fault('invalid_input');
   try { decodeURIComponent(query); } catch { throw fault('invalid_input'); }
   const params = new URLSearchParams(query);
   const keys = [...params.keys()];
-  const allowed = scope === 'profile' ? ['username'] : scope === 'post' ? ['username', 'code'] : ['url'];
-  if (new Set(keys).size !== keys.length || keys.length !== allowed.length || keys.some(key => !allowed.includes(key))) throw fault('invalid_input');
+  const allowed = scope === 'profile' ? ['username'] : scope === 'post' ? ['username', 'code'] :
+    scope === 'feed' ? ['variant', 'cursor', 'paginationSource'] : ['url'];
+  if (new Set(keys).size !== keys.length || (scope === 'feed' ? !params.has('variant') : keys.length !== allowed.length) ||
+    keys.some(key => !allowed.includes(key))) throw fault('invalid_input');
+  if (scope === 'feed') {
+    const variant = params.get('variant');
+    const cursor = params.get('cursor') ?? '';
+    const paginationSource = params.get('paginationSource') ?? '';
+    if (!['for_you', 'following'].includes(variant) || cursor.length > 512 || /[\s\x00-\x1f\x7f-\x9f]/.test(cursor) ||
+      paginationSource.length > 128) throw fault('invalid_input');
+    return { scope, variant, cursor, paginationSource };
+  }
   if (scope === 'media') {
     const url = params.get('url') ?? '';
     if (!isOfficialMediaUrl(url)) throw fault('invalid_input');
@@ -91,6 +102,27 @@ export function projectOfficialPage(page, input) {
   const replies = page.replies.map(projectPost);
   if (replies.some(reply => reply.id === post.id) || new Set(replies.map(reply => reply.id)).size !== replies.length) throw fault('upstream');
   return { ...common, post, replies };
+}
+
+export function projectAccountFeedPage(page, input) {
+  if (!input || !['for_you', 'following'].includes(input.variant) || !page || page.source !== ACCOUNT_SOURCE ||
+    page.scope !== 'feed' || page.variant !== input.variant || page.error !== '' ||
+    !['has_more', 'end', 'login_required'].includes(page.pagination) || !Array.isArray(page.posts) || page.posts.length > 25 ||
+    typeof page.nextCursor !== 'string' || page.nextCursor.length > 512 || /[\s\x00-\x1f\x7f-\x9f]/.test(page.nextCursor) ||
+    (page.pagination === 'has_more') !== (page.nextCursor.length > 0) ||
+    typeof page.paginationSource !== 'string' || page.paginationSource.length > 128) throw fault('upstream');
+  const posts = page.posts.map(post => {
+    if (!post || post.source !== ACCOUNT_SOURCE || !['text', 'image', 'video', 'carousel'].includes(post.mediaType) ||
+      (post.repostedBy !== undefined && (typeof post.repostedBy !== 'string' || !USER.test(post.repostedBy))) ||
+      (post.timestamp !== '' && (typeof post.timestamp !== 'string' || !Number.isFinite(Date.parse(post.timestamp)) ||
+        new Date(post.timestamp).toISOString() !== post.timestamp))) throw fault('upstream');
+    const projected = { ...projectPost({ ...post, source: SOURCE }), source: ACCOUNT_SOURCE };
+    if (post.repostedBy !== undefined) projected.repostedBy = post.repostedBy;
+    return projected;
+  });
+  if (new Set(posts.map(post => post.id)).size !== posts.length) throw fault('upstream');
+  return { source: ACCOUNT_SOURCE, scope: 'feed', variant: input.variant, posts, nextCursor: page.nextCursor,
+    pagination: page.pagination, paginationSource: page.paginationSource, error: '' };
 }
 
 export async function startOfficialRelay({ client, port = 18951, timeoutMs = 50_000, maxConcurrent = 2, fetchImpl = globalThis.fetch } = {}) {
@@ -158,6 +190,7 @@ export async function startOfficialRelay({ client, port = 18951, timeoutMs = 50_
     let input;
     try { input = inputFrom(req.url ?? ''); } catch (error) { return json(res, STATUS[error.code] ?? 400, { error: error.code ?? 'invalid_input' }); }
     if (input.scope === 'media') return handleMedia(req, res, input.url);
+    if (input.scope === 'feed' && typeof client.loadFeed !== 'function') return json(res, 503, { error: 'unavailable' });
     if (inFlight >= maxConcurrent) return json(res, 429, { error: 'rate_limited' });
     const controller = new AbortController();
     const cancel = () => controller.abort();
@@ -169,12 +202,14 @@ export async function startOfficialRelay({ client, port = 18951, timeoutMs = 50_
       controller.signal.addEventListener('abort', onAbort, { once: true });
     });
     inFlight++;
-    const task = Promise.resolve().then(() => client.load(input, { signal: controller.signal })).finally(() => { inFlight--; });
+    const task = Promise.resolve().then(() => input.scope === 'feed' ? client.loadFeed(input, { signal: controller.signal }) :
+      client.load(input, { signal: controller.signal })).finally(() => { inFlight--; });
     try {
       const page = await Promise.race([task, aborted]);
-      json(res, 200, projectOfficialPage(page, input));
+      json(res, 200, input.scope === 'feed' ? projectAccountFeedPage(page, input) : projectOfficialPage(page, input));
     } catch (error) {
-      const code = Object.hasOwn(STATUS, error?.code) ? error.code : 'upstream';
+      const value = error?.code ?? (input.scope === 'feed' ? error?.message : undefined);
+      const code = Object.hasOwn(STATUS, value) ? value : 'upstream';
       json(res, STATUS[code], { error: code });
     } finally {
       clearTimeout(timer); res.off('close', cancel); controller.signal.removeEventListener('abort', onAbort);

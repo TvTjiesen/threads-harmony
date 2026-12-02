@@ -2,17 +2,16 @@
 
 ## 当前状态快照（2026-12-02）
 
-- **唯一有效分支与基线**：`threads-protocol-capture`（工作树 `C:\tmp\threads-protocol-capture`，已推进至官方公开媒体、平板/手机双端实测与发版脱敏门禁；尚未配置 upstream 推送）。
-- **当前真实阶段**：**官方公开只读（含媒体/回复）、手机与平板双模拟器原生回归及发版脱敏门禁已实证通过；完整登录账号首页因官网当前风控拦截暂缓，待用户账号/网络环境冷却后再采集。**
-  - ✅ **双端签名实机验证（2026-12-02，签名 HAP `1,863,279 B`）**：
-    - `ThreadsHarmonyPhone`（API 26，1280×2695）：紧凑底栏检查、主链冒烟 7/7、网页原生壳 `web-device-smoke` 3/3、官方 `@threads` 媒体+回复 4/4（依赖本机 Chrome + `18951` 中转）全过；`hidumper` 进程单次 PSS 采样 `156,802 kB`、`hilog` 设备日志脱敏审计通过（`input-device-smoke` 按规则保留已有演示草稿未强写）。
-    - `ThreadsHarmonyTablet`（API 26，2880×1834）：宽屏侧栏检查、主链冒烟 7/7、`input-device-smoke` 写帖输入隔离与丢弃 3/3 全过。
-  - ✅ **规范与发版门禁（2026-12-02）**：消除 `ThreadsPublicPane.ets` `R003` 间距错误（CodeArts `harmony_check` 现 `0 error`、`a11y 0`）；新增 [tools/release-readiness-check.mjs](tools/release-readiness-check.mjs)（`8/8` 仓库防泄漏/SDK/镜像检查 + 设备 `hilog` 脱敏校验）；全量 Node 回归 **317/317 通过**。
-  - ⏳ **未完成**：真实账号登录后首页/关注流/搜索/下一页/账号互动（Threads 登录目前触发官方「请稍后重试」风控限制，等待自然冷却或后续实机/宽带登录后采集）、Pura X View 真机签装、DevEco Profiler 首帧与帧率基线、最终内测发版打包收口。
+- **唯一有效分支与基线**：`threads-protocol-capture`（工作树 `C:\tmp\threads-protocol-capture`，已推进至真实账号首页「为你/关注中」与游标分页协议实证及原生 `AccountFeedPane` 接入；尚未配置 upstream 推送）。
+- **当前真实阶段**：**真实账号首页/关注流与下一页 GraphQL 协议已完成脱敏实证，原生 `AccountFeedPane` 与本地 `/v1/official/account/feed` 中转已实编签装并在手机模拟器实跑通过 UI/切换/登录失效提示闭环（真实已登录账号态真机列表待独立已登录会话实测）。**
+  - ✅ **真实账号首页协议脱敏实证（2026-12-02）**：基于用户导出并已即刻销毁的浏览器 HAR 脱敏报告，实证 `BarcelonaFeedDirectQuery`（`for_you` / `following` 首屏）与 `BarcelonaFeedPaginationDirectQuery`（`after/first` 下一页游标）结构、`data.feedData.edges[].node.text_post_app_thread.thread_items[].post`、`page_info.{end_cursor, has_next_page}` 与转发帖 `reposted_post`；原 HAR 已删除，零凭据入库。
+  - ✅ **账号首页全栈代码与规范过检（2026-12-02）**：新增 [official-account-feed.mjs](tools/threads-data/official-account-feed.mjs)、扩展 `official-browser-client.mjs`（`loadFeed`）与 `official-dev-relay.mjs`（`GET /v1/official/account/feed`）；原生新增 [AccountFeedPane.ets](app/entry/src/main/ets/components/AccountFeedPane.ets)（为你/关注中切换、请求作废、游标去重追加、失败保留列表重试、复用 `OfficialMedia` 与 `OfficialDetail`），并扩展 `OfficialThreadsReader.ets` / `ThreadsPublicPane.ets`；CodeArts `harmony_check` 三文件 **0 Error、0 a11y**，DevEco `CompileArkTS` 实编过检（签名 HAP `1,949,915 B`），Node 全量回归 **349/349 通过**、`8/8` 防泄漏自检通过。
+  - ✅ **手机模拟器实机验证（2026-12-02，`ThreadsHarmonyPhone` 127.0.0.1:5555）**：主链冒烟 7/7、原生 `AccountFeedPane`（打开→为你→未登录态 `401 login_required` 提示与重试按钮→切换关注中→返回）4/4、官方 `@threads` 媒体与公开回复 4/4、设备 `hilog` 零凭据脱敏审计全过。
+  - ⏳ **未完成**：用独立已登录浏览器会话实机跑通账号首页真实帖子/翻页列表、原生搜索与账号互动（点赞/回复/发帖需授权）、Pura X View 真机签装与 DevEco Profiler 帧率基线、最终内测发版打包收口。
 - **设备口径纠偏**：Pura X View 为阔直板手机，旧文档中的折叠/外屏验收不适用。
 - **接下来 2 个核心里程碑**：
-  1. **待账号登录风控冷却后取得真实首页证据**：在用户正常宽带/已登录设备完成首页与下一页脱敏结构采集，绝不自动绕过风控或写入凭据。
-  2. **实现原生账号首页最小分页闭环 & Pura X View 真机验收**：按实证接入列表与下一页、去重、过期/限流/失败态，并在真机核验实际表现与 Profiler 基线。
+  1. **补齐账号搜索与真实已登录会话实测**：待用户账号登录可用后，在独立可见中转窗口完成登录态 `AccountFeedPane` 首页/关注中/下一页实机拉流对比，并采集 `BarcelonaSearchResultsQuery` 脱敏结构。
+  2. **Pura X View 真机签装 & 发版升级/回滚自动验收**：固定提交签装 Pura X View 验证阔直板表现与 Profiler 基线，并补全干净安装/覆盖升级/回滚验收。
 
 > 跨平台规范入口见 [`AGENTS.md`](AGENTS.md)。以下为历史迭代归档（保留作证据，不代表最新阶段）。
 

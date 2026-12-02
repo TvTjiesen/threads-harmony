@@ -52,6 +52,7 @@ export interface PublicPost {
   mediaType: string;
   media?: PublicMedia[];
   source?: string;
+  repostedBy?: string;
 }
 
 export interface PublicPostPage {

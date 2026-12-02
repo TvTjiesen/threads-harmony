@@ -50,6 +50,8 @@ export interface OfficialPostPage {
 interface PublicPayload {
   source?: string;
   scope?: string;
+  variant?: string;
+  paginationSource?: string;
   posts?: PublicPost[];
   post?: PublicPost;
   replies?: PublicPost[];
@@ -92,7 +94,7 @@ function pagination(value: string | undefined): OfficialPagination {
 
 function errorText(code: string | undefined, status: number): string {
   const value = status === 429 ? 'rate_limited' : code;
-  if (value === 'login_required' || status === 401) { return '此公开页面需要正常登录后才能继续查看。'; }
+  if (value === 'login_required' || status === 401) { return '此内容需要正常登录后才能继续查看；若已登录请检查会话是否过期。'; }
   if (status === 403) { return '开发中转拒绝了本次请求。'; }
   if (value === 'rate_limited') { return '请求过于频繁，请稍后再试。'; }
   if (value === 'timeout' || status === 504) { return '官方公开页面请求超时。'; }
@@ -157,4 +159,79 @@ export async function requestOfficialPost(input: string, code: string): Promise<
     if (validPost(item, item?.username ?? '') && !seen.has(item.id)) { seen.add(item.id); replies.push(projected(item)); }
   }
   return { post: projected(value.post), replies, pagination: pagination(value.pagination), error: '' };
+}
+
+export type AccountFeedVariant = 'for_you' | 'following';
+
+export type AccountFeedPagination = 'has_more' | 'end' | 'login_required';
+
+export type AccountFeedPost = PublicPost;
+
+export interface OfficialAccountFeedPage {
+  posts: AccountFeedPost[];
+  nextCursor: string;
+  paginationSource: string;
+  pagination: AccountFeedPagination;
+  error: string;
+}
+
+function validAccountPost(row: AccountFeedPost): boolean {
+  if (row === null || typeof row !== 'object' || row.source !== 'threads-account-web' ||
+    typeof row.id !== 'string' || !ID.test(row.id) ||
+    typeof row.username !== 'string' || !HANDLE.test(row.username) ||
+    typeof row.text !== 'string' || typeof row.timestamp !== 'string' || typeof row.mediaType !== 'string' ||
+    typeof row.permalink !== 'string') { return false; }
+  const link = OFFICIAL_LINK.exec(row.permalink);
+  return link !== null && link[1].toLowerCase() === row.username.toLowerCase();
+}
+
+function projectedAccount(row: AccountFeedPost): AccountFeedPost {
+  const media = readOfficialMedia(row.media);
+  const out: AccountFeedPost = { id: row.id, username: row.username, text: row.text.slice(0, 4000),
+    permalink: row.permalink, timestamp: row.timestamp.slice(0, 40), mediaType: row.mediaType.slice(0, 24),
+    source: 'threads-account-web' };
+  if (media.length > 0) { out.media = media; }
+  if (typeof row.repostedBy === 'string' && HANDLE.test(row.repostedBy)) { out.repostedBy = row.repostedBy; }
+  return out;
+}
+
+function invalidAccountFeed(): OfficialAccountFeedPage {
+  return { posts: [], nextCursor: '', paginationSource: '', pagination: 'end', error: '账号首页参数无效。' };
+}
+
+export async function requestOfficialAccountFeed(variant: AccountFeedVariant, cursor: string = '',
+  paginationSource: string = ''): Promise<OfficialAccountFeedPage> {
+  if (variant !== 'for_you' && variant !== 'following') { return invalidAccountFeed(); }
+  if (typeof cursor !== 'string' || cursor.length > 512 || /[\s\x00-\x1f\x7f-\x9f]/.test(cursor)) {
+    return invalidAccountFeed();
+  }
+  if (typeof paginationSource !== 'string' || paginationSource.length > 128) { return invalidAccountFeed(); }
+  let path = `/v1/official/account/feed?variant=${encodeURIComponent(variant)}`;
+  if (cursor.length > 0) { path += `&cursor=${encodeURIComponent(cursor)}`; }
+  if (paginationSource.length > 0) { path += `&paginationSource=${encodeURIComponent(paginationSource)}`; }
+  const response = await get(path);
+  const value = response.value;
+  if (response.status !== 200 || !value || value.source !== 'threads-account-web' ||
+    value.scope !== 'feed' || value.variant !== variant || value.error !== '' || !Array.isArray(value.posts)) {
+    return { posts: [], nextCursor: '', paginationSource: '', pagination: 'end',
+      error: errorText(value?.error, response.status) };
+  }
+  const posts: AccountFeedPost[] = [];
+  const seen = new Set<string>();
+  for (const item of value.posts.slice(0, 25)) {
+    if (item && validAccountPost(item) && !seen.has(item.id)) { seen.add(item.id); posts.push(projectedAccount(item)); }
+  }
+  let nextCursor = '';
+  let pageState: AccountFeedPagination = 'end';
+  if (value.pagination === 'has_more' && typeof value.nextCursor === 'string' &&
+    value.nextCursor.length > 0 && value.nextCursor.length <= 512) {
+    nextCursor = value.nextCursor;
+    pageState = 'has_more';
+  } else {
+    nextCursor = '';
+    pageState = value.pagination === 'login_required' ? 'login_required' : 'end';
+  }
+  const source = typeof value.paginationSource === 'string' && value.paginationSource.length <= 128
+    ? value.paginationSource : '';
+  return { posts, nextCursor, paginationSource: source, pagination: pageState, error: '' };
 }

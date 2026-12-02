@@ -391,7 +391,7 @@ export struct ThreadsPublicPane {
 
   @Builder
   PostRow(post: PublicPost) {
-    Column({ space: 7 }) {
+    Column({ space: 8 }) {
       Text('@' + post.username).id('federated-author-' + (post.source && post.source !== 'mastodon.social' ? post.source + '-' : '') + post.id).fontSize('16fp').fontWeight(FontWeight.Bold).fontColor($r('app.color.timeline_text_primary'))
       if (post.timestamp.length >= 10) {
         Text(post.timestamp.slice(0, 10)).fontSize('12fp').fontColor($r('app.color.timeline_text_secondary'))
@@ -407,7 +407,7 @@ export struct ThreadsPublicPane {
           if (this.official) { this.openOfficialPost(post); } else { this.onOpen(post, this.relay); }
         })
       Divider().color($r('app.color.timeline_border'))
-    }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 8, bottom: 7 })
+    }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 8, bottom: 8 })
   }
 
   build() {

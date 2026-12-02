@@ -1,5 +1,5 @@
 import { http } from '@kit.NetworkKit';
-import type { PublicPost } from './ThreadsReader';
+import type { PublicMedia, PublicPost } from './ThreadsReader';
 
 const ORIGIN = 'http://127.0.0.1:18951';
 const MAX_BODY = 262144;
@@ -7,6 +7,30 @@ const TIMEOUT_MS = 60000;
 const HANDLE = /^[A-Za-z0-9_.]{1,30}(?![\s\S])/;
 const ID = /^[A-Za-z0-9_-]{1,120}(?![\s\S])/;
 const OFFICIAL_LINK = /^https:\/\/(?:www\.)?threads\.(?:com|net)\/@([A-Za-z0-9_.]{1,30})\/post\/([A-Za-z0-9_-]{1,100})\/?(?![\s\S])/;
+const OFFICIAL_MEDIA_URL = /^https:\/\/([a-z0-9-]+\.)*(?:cdninstagram\.com|fbcdn\.net)\/[^\s\0]{1,1960}$/i;
+
+export function isOfficialMediaUrl(url: string): boolean {
+  return typeof url === 'string' && url.length >= 12 && url.length <= 2048 && OFFICIAL_MEDIA_URL.test(url);
+}
+
+export function officialMediaSource(url: string): string {
+  return isOfficialMediaUrl(url) ? `${ORIGIN}/v1/official/media?url=${encodeURIComponent(url)}` : '';
+}
+
+function readOfficialMedia(items?: PublicMedia[]): PublicMedia[] {
+  const result: PublicMedia[] = [];
+  if (!Array.isArray(items)) { return result; }
+  for (const item of items.slice(0, 4)) {
+    if (!item || (item.kind !== 'image' && item.kind !== 'video') || !isOfficialMediaUrl(item.url)) { continue; }
+    result.push({
+      kind: item.kind,
+      url: item.url,
+      preview: typeof item.preview === 'string' && isOfficialMediaUrl(item.preview) ? item.preview : '',
+      description: typeof item.description === 'string' ? item.description.slice(0, 320) : ''
+    });
+  }
+  return result;
+}
 
 export type OfficialPagination = 'unverified' | 'login_required' | 'end';
 
@@ -55,8 +79,11 @@ function validPost(row: PublicPost, expectedUsername: string): boolean {
 }
 
 function projected(row: PublicPost): PublicPost {
-  return { id: row.id, username: row.username, text: row.text.slice(0, 4000), permalink: row.permalink,
+  const media = readOfficialMedia(row.media);
+  const out: PublicPost = { id: row.id, username: row.username, text: row.text.slice(0, 4000), permalink: row.permalink,
     timestamp: row.timestamp.slice(0, 40), mediaType: row.mediaType.slice(0, 24), source: 'threads-public-web' };
+  if (media.length > 0) { out.media = media; }
+  return out;
 }
 
 function pagination(value: string | undefined): OfficialPagination {

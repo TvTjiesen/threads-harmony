@@ -20,6 +20,50 @@ export function extractOfficialPublicPage(input) {
     }
   }
   function isObject(value) { return value !== null && typeof value === 'object' && !Array.isArray(value); }
+  function officialMediaUrl(value) {
+    if (typeof value !== 'string' || value.length < 12 || value.length > 2048 || /[\s\0]/.test(value)) return '';
+    let parsed;
+    try { parsed = new URL(value); } catch { return ''; }
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) return '';
+    const host = parsed.hostname.toLowerCase();
+    if (!/^(?:[a-z0-9-]+\.)*(?:cdninstagram\.com|fbcdn\.net)$/.test(host)) return '';
+    return parsed.href;
+  }
+  function firstImageUrl(item) {
+    const candidates = isObject(item?.image_versions2) && Array.isArray(item.image_versions2.candidates)
+      ? item.image_versions2.candidates : [];
+    for (const candidate of candidates) {
+      const url = officialMediaUrl(candidate?.url);
+      if (url) return url;
+    }
+    return '';
+  }
+  function firstVideoUrl(item) {
+    const versions = Array.isArray(item?.video_versions) ? item.video_versions : [];
+    for (const version of versions) {
+      const url = officialMediaUrl(version?.url);
+      if (url) return url;
+    }
+    return '';
+  }
+  function extractMedia(value) {
+    const items = [];
+    const caption = typeof value.accessibility_caption === 'string' ? value.accessibility_caption.slice(0, 320) : '';
+    const sources = Array.isArray(value.carousel_media) && value.carousel_media.length ? value.carousel_media : [value];
+    for (const entry of sources.slice(0, 4)) {
+      if (!isObject(entry)) continue;
+      const description = typeof entry.accessibility_caption === 'string'
+        ? entry.accessibility_caption.slice(0, 320) : caption;
+      const videoUrl = firstVideoUrl(entry);
+      const imageUrl = firstImageUrl(entry);
+      if (videoUrl) {
+        items.push({ kind: 'video', url: videoUrl, preview: imageUrl, description });
+      } else if (imageUrl) {
+        items.push({ kind: 'image', url: imageUrl, preview: '', description });
+      }
+    }
+    return items;
+  }
   function publicPost(value) {
     if (!isObject(value) || !isObject(value.user) ||
         typeof value.user.username !== 'string' || !usernamePattern.test(value.user.username) ||
@@ -35,12 +79,15 @@ export function extractOfficialPublicPage(input) {
       Array.isArray(value.video_versions) && value.video_versions.length ? 'video' :
       isObject(value.image_versions2) && Array.isArray(value.image_versions2.candidates) &&
         value.image_versions2.candidates.length ? 'image' : 'text';
-    return {
+    const media = extractMedia(value);
+    const projected = {
       id, username: value.user.username,
       text: isObject(value.caption) && typeof value.caption.text === 'string' ? value.caption.text.slice(0, 4000) : '',
       permalink: `https://www.threads.com/@${value.user.username}/post/${value.code}`,
       timestamp, mediaType, source
     };
+    if (media.length) projected.media = media;
+    return projected;
   }
   try {
     if (!isObject(input) || !['profile', 'post'].includes(input.scope) ||

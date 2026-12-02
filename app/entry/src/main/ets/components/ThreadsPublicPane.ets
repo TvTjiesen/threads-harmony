@@ -3,6 +3,7 @@ import { preferences } from '@kit.ArkData';
 import { LengthMetrics } from '@kit.ArkUI';
 import { PublicPost, PublicPostPage, requestThreadsPosts } from '../model/ThreadsReader';
 import { OfficialPostPage, OfficialProfilePage, requestOfficialPost, requestOfficialProfile } from '../model/OfficialThreadsReader';
+import { OfficialMedia } from './OfficialMedia';
 import { federatedPostKey, requestDirectThreadsPostsAll } from '../model/ThreadsFederation';
 import { AuthorCursor, AuthorPage, decodeFederatedAuthors, MAX_FEDERATED_AUTHORS, mergeFederatedBatch,
   normalizeFederatedAuthor } from '../model/FederatedFeed';
@@ -352,7 +353,12 @@ export struct ThreadsPublicPane {
               .fontColor($r('app.color.timeline_text_primary'))
             Text(this.officialPost.text || '此帖没有可显示的正文。').id('official-detail-body')
               .width('100%').fontSize('18fp').wordBreak(WordBreak.BREAK_WORD).fontColor($r('app.color.timeline_text_body'))
-            Text('媒体暂不支持。仅公开首屏，分页尚未验证。').fontSize('14fp')
+            if ((this.officialPost.media?.length ?? 0) > 0) {
+              OfficialMedia({ items: this.officialPost.media ?? [] })
+            }
+            Text((this.officialPost.media?.length ?? 0) > 0
+              ? '媒体经开发中转只读加载。仅公开首屏，分页尚未验证。'
+              : '仅公开首屏，分页尚未验证。').fontSize('14fp')
               .fontColor($r('app.color.timeline_text_secondary'))
             Text('公开首屏回复').fontSize('20fp').fontWeight(FontWeight.Bold).fontColor($r('app.color.timeline_text_primary'))
             if (this.officialBusy) {
@@ -392,7 +398,9 @@ export struct ThreadsPublicPane {
       }
       Text(post.text || '此帖没有可显示的正文。').id('federated-body-' + (post.source && post.source !== 'mastodon.social' ? post.source + '-' : '') + post.id).width('100%').wordBreak(WordBreak.BREAK_WORD)
         .fontSize('16fp').fontColor($r('app.color.timeline_text_body'))
-      Button(this.official ? '查看官方公开帖子' : (post.media?.length ?? 0) > 0 ? '详情与媒体' : '查看公开详情')
+      Button(this.official
+        ? ((post.media?.length ?? 0) > 0 ? `查看官方公开帖子 · ${post.media!.length} 项媒体` : '查看官方公开帖子')
+        : (post.media?.length ?? 0) > 0 ? '详情与媒体' : '查看公开详情')
         .id((this.official ? 'official-open-post-' : 'federated-open-post-') + (post.source && post.source !== 'mastodon.social' ? post.source + '-' : '') + post.id)
         .buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minHeight: 48 })
         .fontColor($r('app.color.timeline_text_primary')).onClick(() => {

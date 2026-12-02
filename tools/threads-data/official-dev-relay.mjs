@@ -1,4 +1,6 @@
 import { createServer } from 'node:http';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -9,21 +11,52 @@ const SOURCE = 'threads-public-web';
 const USER = /^[A-Za-z0-9_.]{1,30}(?![\s\S])/;
 const CODE = /^[A-Za-z0-9_-]{1,100}(?![\s\S])/;
 const FIELDS = ['id', 'username', 'text', 'permalink', 'timestamp', 'mediaType'];
+const MAX_MEDIA_BYTES = 24 * 1024 * 1024;
+const MEDIA_TYPES = /^(?:image\/(?:jpeg|jpg|png|webp|gif|avif)|video\/(?:mp4|webm|quicktime|x-m4v))$/i;
 const STATUS = { invalid_input: 400, login_required: 401, rate_limited: 429, network: 502,
   upstream: 502, timeout: 504, unavailable: 404 };
 const fault = code => Object.assign(new Error(code), { code });
 
+export function isOfficialMediaUrl(value) {
+  if (typeof value !== 'string' || value.length < 12 || value.length > 2048 || /[\s\0]/.test(value)) return false;
+  let parsed;
+  try { parsed = new URL(value); } catch { return false; }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) return false;
+  return /^(?:[a-z0-9-]+\.)*(?:cdninstagram\.com|fbcdn\.net)$/.test(parsed.hostname.toLowerCase());
+}
+
+export function projectOfficialMedia(items) {
+  if (!Array.isArray(items)) return [];
+  const projected = [];
+  for (const item of items.slice(0, 4)) {
+    if (!item || typeof item !== 'object' || !['image', 'video'].includes(item.kind) || !isOfficialMediaUrl(item.url)) continue;
+    projected.push({
+      kind: item.kind,
+      url: item.url,
+      preview: typeof item.preview === 'string' && isOfficialMediaUrl(item.preview) ? item.preview : '',
+      description: typeof item.description === 'string' ? item.description.slice(0, 320) : ''
+    });
+  }
+  return projected;
+}
+
 function inputFrom(target) {
-  if (target.length > 1024 || /[^\x21-\x7e]|#/.test(target)) throw fault('invalid_input');
+  if (target.length > 4096 || /[^\x21-\x7e]|#/.test(target)) throw fault('invalid_input');
   const [path, query, extra] = target.split('?');
-  const scope = path === '/v1/official/profile' ? 'profile' : path === '/v1/official/post' ? 'post' : '';
+  const scope = path === '/v1/official/profile' ? 'profile' : path === '/v1/official/post' ? 'post' :
+    path === '/v1/official/media' ? 'media' : '';
   if (!scope) throw fault('unavailable');
   if (extra !== undefined || !query) throw fault('invalid_input');
   try { decodeURIComponent(query); } catch { throw fault('invalid_input'); }
   const params = new URLSearchParams(query);
   const keys = [...params.keys()];
-  const allowed = scope === 'profile' ? ['username'] : ['username', 'code'];
+  const allowed = scope === 'profile' ? ['username'] : scope === 'post' ? ['username', 'code'] : ['url'];
   if (new Set(keys).size !== keys.length || keys.length !== allowed.length || keys.some(key => !allowed.includes(key))) throw fault('invalid_input');
+  if (scope === 'media') {
+    const url = params.get('url') ?? '';
+    if (!isOfficialMediaUrl(url)) throw fault('invalid_input');
+    return { scope, url };
+  }
   const username = params.get('username');
   const code = params.get('code');
   if (!USER.test(username ?? '') || (scope === 'post' && !CODE.test(code ?? ''))) throw fault('invalid_input');
@@ -36,7 +69,10 @@ function projectPost(post) {
     post.timestamp.length > 40 || post.mediaType.length > 24) throw fault('upstream');
   const match = /^https:\/\/www\.threads\.com\/@([A-Za-z0-9_.]{1,30})\/post\/([A-Za-z0-9_-]{1,100})(?![\s\S])/.exec(post.permalink);
   if (!match || match[1] !== post.username) throw fault('upstream');
-  return { ...Object.fromEntries(FIELDS.map(key => [key, post[key]])), source: SOURCE };
+  const projected = { ...Object.fromEntries(FIELDS.map(key => [key, post[key]])), source: SOURCE };
+  const media = projectOfficialMedia(post.media);
+  if (media.length) projected.media = media;
+  return projected;
 }
 
 export function projectOfficialPage(page, input) {
@@ -57,10 +93,11 @@ export function projectOfficialPage(page, input) {
   return { ...common, post, replies };
 }
 
-export async function startOfficialRelay({ client, port = 18951, timeoutMs = 50_000, maxConcurrent = 2 } = {}) {
-  if (!client || typeof client.load !== 'function' || !Number.isInteger(port) || port < 0 || port > 65535 ||
+export async function startOfficialRelay({ client, port = 18951, timeoutMs = 50_000, maxConcurrent = 2, fetchImpl = globalThis.fetch } = {}) {
+  if (!client || typeof client.load !== 'function' || typeof fetchImpl !== 'function' || !Number.isInteger(port) || port < 0 || port > 65535 ||
     !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120_000 || !Number.isInteger(maxConcurrent) || maxConcurrent < 1 || maxConcurrent > 8) throw fault('invalid_input');
   let inFlight = 0;
+  let mediaInFlight = 0;
   const json = (res, status, value, extra = {}) => {
     if (res.destroyed) return;
     let body = JSON.stringify(value);
@@ -69,6 +106,49 @@ export async function startOfficialRelay({ client, port = 18951, timeoutMs = 50_
       'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', Connection: 'close', ...extra });
     res.end(body);
   };
+  async function handleMedia(req, res, url) {
+    const rawRange = req.headersDistinct.range;
+    if (rawRange && (rawRange.length !== 1 || !/^bytes=[0-9]{0,16}-[0-9]{0,16}$/.test(rawRange[0]))) return json(res, 400, { error: 'invalid_input' });
+    if (mediaInFlight >= 4) return json(res, 429, { error: 'rate_limited' });
+    mediaInFlight++;
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    const timer = setTimeout(cancel, timeoutMs);
+    res.once('close', cancel);
+    try {
+      const headers = { 'Accept-Encoding': 'identity' };
+      if (rawRange) headers.Range = rawRange[0];
+      const upstream = await fetchImpl(url, { method: 'GET', headers, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: controller.signal });
+      const contentType = (upstream.headers.get('content-type') ?? '').split(';', 1)[0].trim();
+      const lengthHeader = upstream.headers.get('content-length');
+      const length = lengthHeader !== null && /^\d{1,12}$/.test(lengthHeader) ? Number(lengthHeader) : null;
+      if (![200, 206].includes(upstream.status) || !MEDIA_TYPES.test(contentType) || !upstream.body ||
+          (length !== null && length > MAX_MEDIA_BYTES)) {
+        if (upstream.body) void upstream.body.cancel().catch(() => {});
+        return json(res, length !== null && length > MAX_MEDIA_BYTES ? 413 : 502, { error: 'upstream' });
+      }
+      const outHeaders = { 'Content-Type': contentType, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer', Connection: 'close' };
+      if (length !== null) outHeaders['Content-Length'] = String(length);
+      const contentRange = upstream.headers.get('content-range');
+      if (upstream.status === 206 && contentRange) outHeaders['Content-Range'] = contentRange;
+      res.writeHead(upstream.status, outHeaders);
+      let seen = 0;
+      async function* bounded(body) {
+        for await (const chunk of body) {
+          seen += chunk.byteLength;
+          if (seen > MAX_MEDIA_BYTES) throw fault('upstream');
+          yield chunk;
+        }
+      }
+      await pipeline(Readable.from(bounded(upstream.body)), res);
+    } catch (error) {
+      if (!res.headersSent) json(res, controller.signal.aborted ? 504 : 502, { error: controller.signal.aborted ? 'timeout' : 'network' });
+      else if (!res.destroyed) res.destroy();
+    } finally {
+      mediaInFlight--; clearTimeout(timer); res.off('close', cancel);
+    }
+  }
   async function handle(req, res) {
     if (req.headers.host !== `${ORIGIN}:${req.socket.localPort}` || req.headersDistinct.host?.length !== 1 ||
       Object.keys(req.headers).some(key => key === 'origin' || key === 'referer' || key.startsWith('sec-fetch-'))) return json(res, 403, { error: 'permission' });
@@ -77,6 +157,7 @@ export async function startOfficialRelay({ client, port = 18951, timeoutMs = 50_
       (req.headers['content-length'] !== undefined && req.headers['content-length'] !== '0')) return json(res, 400, { error: 'invalid_input' });
     let input;
     try { input = inputFrom(req.url ?? ''); } catch (error) { return json(res, STATUS[error.code] ?? 400, { error: error.code ?? 'invalid_input' }); }
+    if (input.scope === 'media') return handleMedia(req, res, input.url);
     if (inFlight >= maxConcurrent) return json(res, 429, { error: 'rate_limited' });
     const controller = new AbortController();
     const cancel = () => controller.abort();

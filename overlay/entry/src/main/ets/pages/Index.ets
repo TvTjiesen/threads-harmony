@@ -101,12 +101,14 @@ struct Index {
   @State private showSettings: boolean = false;
   @State private webReady: boolean = false;
   private loadAttempt: number = 0;
+  private blankReplayedAttempt: number = -1;
   private activeMainFrame: string = '';
   private supersededMainFrames: string[] = [];
   private retryTarget: string = HOME_URL;
   private loadWatchdog: number | undefined = undefined;
   @State private browserFallback: boolean = false;
   private startupPaused: boolean = true;
+  private initialLoginMode: boolean = false;
   @State private proxyPending: boolean = false;
   @State private externalHomeFailed: boolean = false;
   @State private externalPageFailedUrl: string = '';
@@ -342,7 +344,11 @@ struct Index {
       this.startupPaused = false;
       this.proxyInput = target;
       const saved = this.persistProxy(target);
-      this.loadHome();
+      if (fromSaved) {
+        this.loadInitialTarget();
+      } else {
+        this.loadHome();
+      }
       if (!saved) {
         this.banner = '本次网络设置已就绪，但未能保存。';
       }
@@ -420,7 +426,11 @@ struct Index {
         const saved = this.persistProxy(target);
         if (this.webReady) {
           this.startupPaused = false;
-          this.loadHome();
+          if (fromSaved) {
+            this.loadInitialTarget();
+          } else {
+            this.loadHome();
+          }
           if (!saved) {
             this.banner = '本次网络设置已生效，但未能保存。';
           }
@@ -496,20 +506,42 @@ struct Index {
     this.browserFallback = true;
   }
 
-  private loadInitialTarget(): void {
-    let wantsLogin = false;
+  private resolveInitialLoginMode(): boolean {
+    try {
+      if (typeof AppStorage !== 'undefined') {
+        const mode = AppStorage.get<string>('threadsWebEntryMode');
+        AppStorage.setOrCreate('threadsWebEntryMode', '');
+        if (mode === 'login') {
+          return true;
+        }
+      }
+    } catch (_error) {}
+    try {
+      const params = this.getUIContext().getRouter().getParams() as Record<string, Object> | undefined;
+      if (params !== undefined && params !== null && params['mode'] === 'login') {
+        return true;
+      }
+    } catch (_error) {}
     try {
       const params = router.getParams() as Record<string, Object> | undefined;
       if (params !== undefined && params !== null && params['mode'] === 'login') {
-        wantsLogin = true;
+        return true;
       }
-    } catch (_error) {
-      wantsLogin = false;
+    } catch (_error) {}
+    return false;
+  }
+
+  aboutToAppear(): void {
+    this.initialLoginMode = this.resolveInitialLoginMode();
+  }
+
+  private loadInitialTarget(): void {
+    if (!this.canNavigate()) {
+      return;
     }
+    const wantsLogin = this.initialLoginMode || this.resolveInitialLoginMode();
+    this.initialLoginMode = false;
     if (wantsLogin) {
-      if (!this.canNavigate()) {
-        return;
-      }
       const loginUrl = `${HOME_URL}login`;
       this.retryTarget = HOME_URL;
       this.beginLoading(loginUrl);
@@ -884,6 +916,10 @@ struct Index {
         .onControllerAttached(() => {
           if (!this.webReady) {
             this.webReady = true;
+            try {
+              webview.WebCookieManager.putAcceptCookieEnabled(true);
+              webview.WebCookieManager.putAcceptThirdPartyCookieEnabled(true);
+            } catch (_cookieError) {}
             this.initializeNetwork();
           }
         })
@@ -936,6 +972,18 @@ struct Index {
           this.handlePageBegin(event.url);
         })
         .onPageEnd((event) => {
+          if (event.url === 'about:blank') {
+            if (this.canNavigate() && this.busy && this.activeMainFrame !== '' &&
+              this.blankReplayedAttempt !== this.loadAttempt) {
+              this.blankReplayedAttempt = this.loadAttempt;
+              try {
+                this.controller.loadUrl(this.activeMainFrame);
+              } catch (_error) {
+                this.failLoading('应用内网页尚未就绪，可重试或用系统浏览器打开。', this.retryTarget);
+              }
+            }
+            return;
+          }
           const key = mainFrameKey(event.url);
           const superseded = Array.isArray(this.supersededMainFrames) && this.supersededMainFrames.includes(key);
           if (this.isActiveMainFrame(event.url) ||
@@ -947,6 +995,7 @@ struct Index {
         .onProgressChange((event) => {
           if (event && event.newProgress >= 100) {
             this.refreshSessionBanner();
+            if (this.canNavigate() && this.busy) { try { const cur = this.controller.getUrl(); const curKey = mainFrameKey(cur); if (curKey !== '' && !(Array.isArray(this.supersededMainFrames) && this.supersededMainFrames.includes(curKey))) { this.finishLoading(); } } catch (_progressErr) {} }
           }
         })
         .onRefreshAccessedHistory(() => {
@@ -954,6 +1003,8 @@ struct Index {
         })
         .onErrorReceive((event) => {
           if (event.request.isMainFrame()) {
+            const errorCode = event.error && typeof event.error.getErrorCode === 'function' ? event.error.getErrorCode() : 0;
+            if (errorCode === -3) { return; }
             const target = event.request.getRequestUrl();
             if (this.isActiveMainFrame(target)) {
               this.failLoading(this.proxyActive.length > 0

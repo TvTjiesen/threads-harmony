@@ -39,7 +39,7 @@ function chain(methods = {}, fallback) {
   return proxy;
 }
 
-function fixture(launch = async () => {}) {
+function fixture(launch = async () => {}, completeInitialLoad = true) {
   const webEvents = new Map();
   const buttons = new Map();
   const watchdogs = new Map();
@@ -82,7 +82,9 @@ function fixture(launch = async () => {}) {
   render();
   fire('onControllerAttached');
   assert.deepEqual(loads, [home]);
-  fire('onPageEnd', { url: home });
+  if (completeInitialLoad) {
+    fire('onPageEnd', { url: home });
+  }
   return {
     page, loads, opened, watchdogs, fire, render,
     expireWatchdog() {
@@ -276,4 +278,87 @@ test('onWindowNew loads allowed official login popups in-place and blocks off-si
   assert.deepEqual(popupControllers, [null, null]);
   assert.equal(env.loads.at(-1), popupUrl, 'off-site popup must never navigate');
   assert.match(env.page.banner, /已拦截站外跳转/);
+});
+
+test('about:blank after controller attachment replays the active target only once and completes normally', () => {
+  const env = fixture(undefined, false);
+  const target = env.page.activeMainFrame;
+  assert.equal(target, home);
+  assert.deepEqual(env.loads, [target]);
+  assert.equal(env.page.busy, true);
+  assert.equal(env.watchdogs.size, 1);
+  const attempt = env.page.loadAttempt;
+
+  env.fire('onPageEnd', { url: 'about:blank' });
+  assert.deepEqual(env.loads, [target, target], 'the active target must be replayed once');
+  assert.equal(env.page.blankReplayedAttempt, attempt);
+  assert.equal(env.page.loadAttempt, attempt);
+  assert.equal(env.page.busy, true);
+  assert.equal(env.watchdogs.size, 1);
+
+  env.fire('onPageEnd', { url: 'about:blank' });
+  assert.deepEqual(env.loads, [target, target], 'another blank callback must not replay the same attempt');
+  assert.equal(env.page.busy, true);
+  assert.equal(env.watchdogs.size, 1);
+
+  env.fire('onPageEnd', { url: target });
+  assert.equal(env.page.busy, false);
+  assert.equal(env.watchdogs.size, 0);
+});
+
+test('saved-proxy completion preserves the initial login destination', () => {
+  for (const modeSource of ['storage', 'router']) {
+    const loads = [];
+    const callbacks = [];
+    const storage = { value: modeSource === 'storage' ? 'login' : '',
+      get() { return this.value; }, setOrCreate(_key, value) { this.value = value; } };
+    const LoginIndex = vm.runInNewContext(script, {
+      url: { URL: { parseURL: value => new URL(value) } },
+      AppStorage: storage,
+      router: { getParams: () => modeSource === 'router' ? { mode: 'login' } : {} },
+      webview: {
+        WebviewController: class { loadUrl(value) { loads.push(value); } stop() {} },
+        ProxyConfig: class { insertProxyRule() {} },
+        ProxyController: {
+          applyProxyOverride(_config, callback) { callbacks.push(callback); },
+          removeProxyOverride(callback) { callbacks.push(callback); },
+        },
+      },
+      preferences: { getPreferencesSync: () => ({ getSync: () => '127.0.0.1:7897', putSync() {}, deleteSync() {}, flushSync() {} }) },
+      getContext: page => page,
+      setTimeout: () => 1, clearTimeout() {},
+      Divider: () => chain(), LoadingProgress: () => chain(),
+      ButtonStyleMode: { TEXTUAL: 'textual' }, MixedMode: { None: 'none' },
+      $r: value => value, Web: () => chain(), Button: () => chain(),
+    });
+    const page = new LoginIndex();
+    page.getUIContext = () => ({ getRouter: () => ({ getParams: () => undefined }) });
+    page.aboutToAppear();
+    page.webReady = true;
+    page.initializeNetwork();
+    assert.deepEqual(loads, [], 'navigation waits for the saved proxy callback');
+    assert.equal(callbacks.length, 1);
+    callbacks[0]();
+    assert.deepEqual(loads, ['https://www.threads.com/login']);
+  }
+});
+
+test('error -3 keeps recovery state, while a completed progress clears busy and watchdog', () => {
+  const aborted = fixture(undefined, false);
+  const target = aborted.page.activeMainFrame;
+  aborted.fire('onErrorReceive', { request: request(target, true), error: { getErrorCode: () => -3 } });
+  assert.equal(aborted.page.busy, true, 'error -3 must not clear busy');
+  assert.equal(aborted.watchdogs.size, 1, 'error -3 must keep the watchdog');
+  assert.equal(aborted.render().has(browser), false, 'error -3 must not offer the system-browser handoff');
+  assert.match(aborted.page.banner, /^$/, 'error -3 must not raise a failure banner');
+
+  const progress = fixture(undefined, false);
+  const currentUrl = progress.page.activeMainFrame;
+  progress.page.controller.getUrl = () => currentUrl;
+  assert.equal(progress.page.busy, true);
+  assert.equal(progress.watchdogs.size, 1);
+  progress.fire('onProgressChange', { newProgress: 100 });
+  assert.equal(progress.page.busy, false, 'a completed load clears the loading spinner');
+  assert.equal(progress.watchdogs.size, 0, 'a completed load cancels the 20s watchdog');
+  assert.match(progress.page.banner, /^$/, 'a completed load must not raise a failure banner');
 });

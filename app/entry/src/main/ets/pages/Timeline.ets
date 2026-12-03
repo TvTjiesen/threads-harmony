@@ -487,6 +487,7 @@ struct Timeline {
     }
     this.openingWeb = true;
     try {
+      try { AppStorage.setOrCreate('threadsWebEntryMode', loginMode ? 'login' : 'home'); } catch (_e) {}
       if (loginMode) {
         await router.pushUrl({ url: 'pages/Index', params: { mode: 'login' } });
       } else {

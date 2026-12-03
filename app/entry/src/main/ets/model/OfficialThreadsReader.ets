@@ -175,6 +175,13 @@ export interface OfficialAccountFeedPage {
   error: string;
 }
 
+export interface OfficialAccountProfilePage {
+  posts: AccountFeedPost[];
+  nextCursor: string;
+  pagination: AccountFeedPagination;
+  error: string;
+}
+
 function validAccountPost(row: AccountFeedPost): boolean {
   if (row === null || typeof row !== 'object' || row.source !== 'threads-account-web' ||
     typeof row.id !== 'string' || !ID.test(row.id) ||
@@ -234,4 +241,32 @@ export async function requestOfficialAccountFeed(variant: AccountFeedVariant, cu
   const source = typeof value.paginationSource === 'string' && value.paginationSource.length <= 128
     ? value.paginationSource : '';
   return { posts, nextCursor, paginationSource: source, pagination: pageState, error: '' };
+}
+
+export async function requestOfficialAccountProfilePage(userID: string, cursor: string = ''): Promise<OfficialAccountProfilePage> {
+  if (typeof userID !== 'string' || !/^\d{1,40}(?![\s\S])/.test(userID) || typeof cursor !== 'string' ||
+    cursor.length > 512 || /[\s\x00-\x1f\x7f-\x9f]/.test(cursor)) {
+    return { posts: [], nextCursor: '', pagination: 'end', error: '作者主页参数无效。' };
+  }
+  let path = `/v1/official/account/profile-posts?userID=${encodeURIComponent(userID)}`;
+  if (cursor.length > 0) { path += `&cursor=${encodeURIComponent(cursor)}`; }
+  const response = await get(path);
+  const value = response.value;
+  if (response.status !== 200 || !value || value.source !== 'threads-account-web' || value.scope !== 'profile_posts' ||
+    value.error !== '' || !Array.isArray(value.posts) || typeof value.nextCursor !== 'string' ||
+    value.nextCursor.length > 512 || /[\s\x00-\x1f\x7f-\x9f]/.test(value.nextCursor) ||
+    !['has_more', 'end'].includes(value.pagination ?? '') ||
+    (value.pagination === 'has_more') !== (value.nextCursor.length > 0)) {
+    return { posts: [], nextCursor: '', pagination: 'end', error: errorText(value?.error, response.status) };
+  }
+  const posts: AccountFeedPost[] = [];
+  const seen = new Set<string>();
+  for (const item of value.posts.slice(0, 25)) {
+    if (item && validAccountPost(item) && !seen.has(item.id)) {
+      seen.add(item.id);
+      posts.push(projectedAccount(item));
+    }
+  }
+  const pageState: AccountFeedPagination = value.pagination === 'has_more' ? 'has_more' : 'end';
+  return { posts, nextCursor: pageState === 'has_more' ? value.nextCursor : '', pagination: pageState, error: '' };
 }

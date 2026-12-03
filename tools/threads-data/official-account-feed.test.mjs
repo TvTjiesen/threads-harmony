@@ -4,9 +4,10 @@ import { request } from 'node:http';
 import { Writable } from 'node:stream';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { projectAccountFeedResponse, extractOfficialAccountFeedInBrowser } from './official-account-feed.mjs';
+import { projectAccountFeedResponse, projectAccountProfilePage, extractOfficialAccountFeedInBrowser,
+  extractOfficialAccountProfilePageInBrowser } from './official-account-feed.mjs';
 import { createOfficialBrowserClient } from './official-browser-client.mjs';
-import { projectAccountFeedPage, startOfficialRelay } from './official-dev-relay.mjs';
+import { projectAccountFeedPage, projectAccountProfilePostsPage, startOfficialRelay } from './official-dev-relay.mjs';
 
 const SOURCE = 'threads-account-web';
 const IMAGE = 'https://scontent.cdninstagram.com/photo.jpg';
@@ -20,6 +21,9 @@ const response = (posts = [rawPost()], pageInfo = { has_next_page: true, end_cur
     edges: posts.map(post => ({ node: { text_post_app_thread: { thread_items: [{ post }] } } })),
     page_info: pageInfo, pagination_source: paginationSource
   } }
+});
+const profileResponse = (posts = [rawPost()], pageInfo = { has_next_page: true, end_cursor: 'profile_after_1==' }) => ({
+  data: { mediaData: { edges: posts.map(post => ({ node: { thread_items: [{ post }] } })), page_info: pageInfo } }
 });
 const accountPage = (variant = 'for_you', payload = response()) => ({ ...projectAccountFeedResponse(payload), variant });
 const errorIs = code => error => error?.name === 'Error' && error.message === code;
@@ -65,6 +69,7 @@ test('BarcelonaFeedDirectQuery uses the HAR first-page contract for for_you and 
     assert.equal(init.credentials, 'same-origin');
     assert.equal(init.redirect, 'error');
     assert.equal(init.body.get('fb_api_req_friendly_name'), 'BarcelonaFeedDirectQuery');
+    assert.equal(init.headers['X-FB-Friendly-Name'], 'BarcelonaFeedDirectQuery');
     assert.equal(init.body.get('doc_id'), '29508963772104601');
     assert.deepEqual(JSON.parse(init.body.get('variables')), { data: { reason: 'cold_start_fetch' }, variant });
     assert.equal(page.nextCursor, 'after_1==');
@@ -78,8 +83,9 @@ test('BarcelonaFeedPaginationDirectQuery forwards after and pagination_source an
       const payload = response([rawPost({ pk: '222' })], { has_next_page: false, end_cursor: 'unused' });
       const fixture = browser({ variant, cursor: 'after_1==', paginationSource }, { payload });
       const page = plain(await fixture.result);
-      const { body } = fixture.calls[0].init;
+      const { body, headers: initHeaders } = fixture.calls[0].init;
       assert.equal(body.get('fb_api_req_friendly_name'), 'BarcelonaFeedPaginationDirectQuery');
+      assert.equal(initHeaders['X-FB-Friendly-Name'], 'BarcelonaFeedPaginationDirectQuery');
       assert.equal(body.get('doc_id'), '29904524279152900');
       assert.deepEqual(JSON.parse(body.get('variables')), { after: 'after_1==', before: null,
         data: { feed_view_info: '', pagination_source: paginationSource || '', reason: 'pagination', session_id: null },
@@ -193,6 +199,81 @@ test('explicit GraphQL authentication errors throw login_required even after a v
   assert.throws(() => projectAccountFeedResponse({ data: { recommended_posts: response().data } }), errorIs('unavailable'));
 });
 
+test('profile posts projection follows only mediaData edges and enforces cursor, cap, deduplication and authentication', () => {
+  const payload = 'for (;;);' + JSON.stringify({ data: { unrelated: profileResponse([rawPost({ pk: '8' })]).data } }) + '\n' +
+    JSON.stringify(profileResponse([rawPost(), rawPost(), rawPost({ pk: '222' })]));
+  const page = projectAccountProfilePage(payload);
+  assert.deepEqual(page.posts.map(post => post.id), ['900719925474099312345', '222']);
+  assert.equal(page.source, SOURCE);
+  assert.equal(page.scope, 'profile_posts');
+  assert.equal(page.nextCursor, 'profile_after_1==');
+  assert.equal(page.pagination, 'has_more');
+  assert.equal(projectAccountProfilePage(profileResponse(Array.from({ length: 30 }, (_, index) => rawPost({ pk: String(index + 1) })))).posts.length, 25);
+  assert.equal(projectAccountProfilePage(profileResponse(), { maxPosts: 2 }).posts.length, 1);
+  assert.equal(projectAccountProfilePage(profileResponse([], { has_next_page: true, end_cursor: 'bad cursor' })).pagination, 'end');
+  assert.throws(() => projectAccountProfilePage(profileResponse(), { maxPosts: 0 }), errorIs('invalid_input'));
+  assert.throws(() => projectAccountProfilePage({ errors: [{ extensions: { code: 'UNAUTHENTICATED' } }] }), errorIs('login_required'));
+  assert.throws(() => projectAccountProfilePage({ data: { mediaData: null } }), errorIs('upstream'));
+});
+
+function profileBrowser(input = { userID: '123456789' }, options = {}) {
+  const calls = [];
+  const document = {
+    body: { innerText: options.text ?? '' },
+    querySelectorAll(selector) {
+      if (selector === '[role="dialog"], dialog') return options.dialogs ?? [];
+      throw new Error('unexpected selector');
+    }
+  };
+  Object.defineProperty(document, 'cookie', { get() { throw new Error('forbidden cookie access'); } });
+  const context = { input, URL, URLSearchParams, document,
+    location: { href: options.url ?? 'https://www.threads.com/' },
+    localStorage: new Proxy({}, { get() { throw new Error('forbidden storage access'); } }),
+    async fetch(url, init) {
+      calls.push({ url, init });
+      if (options.fetch) return options.fetch(url, init);
+      return { status: 200, ok: true, text: async () => JSON.stringify(options.payload ?? profileResponse()) };
+    }
+  };
+  return { calls, context, result: runInNewContext(`(${extractOfficialAccountProfilePageInBrowser.toString()})(input)`, context, { timeout: 5000 }) };
+}
+
+test('profile browser extractor sends the exact same-origin HAR request without returning credentials', async () => {
+  for (const cursor of ['', 'next+/=']) {
+    const input = { userID: '1234567890123456789012345678901234567890', cursor };
+    const fixture = profileBrowser(input);
+    const page = plain(await fixture.result);
+    const { url, init } = fixture.calls[0];
+    assert.equal(url, '/api/graphql');
+    assert.equal(init.method, 'POST');
+    assert.equal(init.credentials, 'same-origin');
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.headers['X-FB-Friendly-Name'], 'BarcelonaProfileThreadsTabRefetchableDirectQuery');
+    assert.equal(init.body.get('fb_api_req_friendly_name'), 'BarcelonaProfileThreadsTabRefetchableDirectQuery');
+    assert.equal(init.body.get('doc_id'), '29091664617122586');
+    assert.deepEqual(JSON.parse(init.body.get('variables')), { after: cursor, before: null, first: 10, last: null, userID: input.userID });
+    assert.deepEqual(page, projectAccountProfilePage(profileResponse()));
+    assert.doesNotMatch(JSON.stringify(page), /cookie|token|fb_dtsg|lsd/);
+  }
+  for (const input of [null, {}, { userID: 'alice' }, { userID: '1'.repeat(41) }, { userID: '1\n' },
+    { userID: '123', cursor: 'x'.repeat(513) }, { userID: '123', cursor: 'x y' }, { userID: '123', cursor: '\u0085' }]) {
+    await assert.rejects(runInNewContext(`(${extractOfficialAccountProfilePageInBrowser.toString()})(input)`, { input }), errorIs('invalid_input'));
+  }
+});
+
+test('profile browser extractor maps login walls, HTTP auth/rate limits and transport failures', async () => {
+  await assert.rejects(profileBrowser({ userID: '123' }, { text: 'Log in to view profile posts' }).result, errorIs('login_required'));
+  for (const [status, code] of [[401, 'login_required'], [403, 'login_required'], [429, 'rate_limited'], [500, 'upstream']]) {
+    await assert.rejects(profileBrowser({ userID: '123' }, { fetch: async () => ({ status, ok: false }) }).result, errorIs(code));
+  }
+  await assert.rejects(profileBrowser({ userID: '123' }, { fetch: () => { throw new Error('private-network-detail'); } }).result, errorIs('network'));
+  await assert.rejects(profileBrowser({ userID: '123' }, { fetch: async () => ({ status: 200, ok: true,
+    text: async () => { throw new Error('private-response-detail'); } }) }).result, errorIs('network'));
+  const foreign = profileBrowser({ userID: '123' }, { url: 'https://evil.example/' });
+  await assert.rejects(foreign.result, errorIs('unavailable'));
+  assert.equal(foreign.calls.length, 0);
+});
+
 test('serialized browser function validates input before needing a browser and has no module dependencies', async () => {
   assert.equal(typeof new Function(`return (${extractOfficialAccountFeedInBrowser.toString()});`)(), 'function');
   for (const input of [null, {}, { variant: 'popular' }, { variant: ['for_you'] }, { variant: 'for_you', cursor: null },
@@ -247,6 +328,15 @@ test('SSR may appear after a missed first fetch, while a login wall without feed
   assert.deepEqual(plain(await fixture.result), accountPage());
   const wall = browser({ variant: 'for_you' }, { text: 'Log in to see your feed', payload: { data: {} } });
   await assert.rejects(wall.result, errorIs('login_required'));
+  const emptySsrWall = browser({ variant: 'for_you' }, { text: 'Log in to see your posts',
+    scripts: [response([], { has_next_page: false, end_cursor: '' })] });
+  await assert.rejects(emptySsrWall.result, errorIs('login_required'));
+  assert.equal(emptySsrWall.calls.length, 0);
+  const emptyFallbackWall = browser({ variant: 'for_you' }, { text: 'Log in to see your posts', fetch(_url, _init, { scripts }) {
+    scripts.push({ textContent: JSON.stringify(bbox(response([], { has_next_page: false, end_cursor: '' }).data)) });
+    throw new Error('synthetic transport failure');
+  } });
+  await assert.rejects(emptyFallbackWall.result, errorIs('login_required'));
 });
 
 test('browser keeps form anti-forgery fields inside same-origin fetch and never returns them', async () => {
@@ -275,12 +365,14 @@ test('HTTP authentication/rate limiting, network and malformed response errors s
   await assert.rejects(browser({ variant: 'following' }, { fetch: () => { throw new Error('synthetic-private-payload'); } }).result, errorIs('network'));
   await assert.rejects(browser({ variant: 'following' }, { payload: '{synthetic-private-payload' }).result, errorIs('upstream'));
   await assert.rejects(browser({ variant: 'following' }, { payload: { data: {} } }).result, errorIs('unavailable'));
+  await assert.rejects(browser({ variant: 'following' }, { payload: { data: { feedData: null } } }).result, errorIs('login_required'));
   await assert.rejects(browser({ variant: 'following' }, { fetch: async () => ({ ok: true, status: 200,
     text: async () => { throw new Error('synthetic-private-payload'); } }) }).result, errorIs('network'));
 });
 
 const publicPage = { source: 'threads-public-web', scope: 'profile', posts: [], nextCursor: '', pagination: 'end', error: '' };
 const route = '/v1/official/account/feed';
+const profilePostsRoute = '/v1/official/account/profile-posts';
 async function serverFor(t, client = { load: async () => publicPage }, options = {}) {
   const server = await startOfficialRelay({ client, port: 0, ...options });
   t.after(async () => { const closed = once(server, 'close'); server.close(); server.closeAllConnections(); await closed; });
@@ -325,10 +417,70 @@ test('clients implementing only load keep public routes working and get account 
   assert.equal(feed.status, 503);
   assert.deepEqual(feed.body, { error: 'unavailable' });
   assert.equal(calls, 0);
+  const profilePosts = await send(server, profilePostsRoute + '?userID=123456789');
+  assert.equal(profilePosts.status, 503);
+  assert.deepEqual(profilePosts.body, { error: 'unavailable' });
+  assert.equal(calls, 0);
   const profile = await send(server, '/v1/official/profile?username=threads');
   assert.equal(profile.status, 200);
   assert.deepEqual(profile.body, publicPage);
   assert.equal(calls, 1);
+});
+
+test('profile posts route strictly validates query parameters before calling the browser client', async t => {
+  let calls = 0;
+  const server = await serverFor(t, { load: async () => publicPage, loadProfilePage: async () => { calls++; return projectAccountProfilePage(profileResponse()); } });
+  for (const query of ['', '?cursor=x', '?userID=', '?userID=alice', '?userID=' + '1'.repeat(41), '?userID=1%0A',
+    '?userID=123&cursor=' + 'c'.repeat(513), '?userID=123&cursor=has%20space', '?userID=123&cursor=a%00b',
+    '?userID=123&cursor=%C2%85', '?userID=123&cursor=a&cursor=b', '?userID=123&token=value',
+    '?userID=123&%75serID=123', '?userID=123?cursor=x', '?userID=123&cursor=%']) {
+    assert.equal((await send(server, profilePostsRoute + query)).status, 400, query);
+  }
+  assert.equal(calls, 0);
+});
+
+test('profile posts route forwards cursor and AbortSignal, validates the page projection and strips extra fields', async t => {
+  const calls = [];
+  const server = await serverFor(t, { load: async () => publicPage, loadProfilePage: async (input, { signal }) => {
+    assert.ok(signal instanceof AbortSignal);
+    calls.push(input);
+    const page = projectAccountProfilePage(profileResponse([rawPost({ pk: input.cursor ? '222' : '111' })],
+      input.cursor ? { has_next_page: false, end_cursor: '' } : { has_next_page: true, end_cursor: 'next+/=' }));
+    return { ...page, private_field: 'synthetic-private-page', posts: page.posts.map(post => ({ ...post, private_field: 'synthetic-private-post' })) };
+  } });
+  const first = await send(server, profilePostsRoute + '?userID=12345678901234567890');
+  assert.equal(first.status, 200);
+  assert.equal(first.body.scope, 'profile_posts');
+  assert.equal(first.body.source, SOURCE);
+  assert.equal(first.body.nextCursor, 'next+/=');
+  assert.equal(first.body.posts[0].id, '111');
+  const next = await send(server, profilePostsRoute + '?userID=12345678901234567890&cursor=next%2B%2F%3D');
+  assert.equal(next.status, 200);
+  assert.equal(next.body.pagination, 'end');
+  assert.equal(next.body.nextCursor, '');
+  assert.equal(next.body.posts[0].id, '222');
+  assert.doesNotMatch(JSON.stringify([first, next]), /private_field|synthetic-private/);
+  assert.equal(first.headers['cache-control'], 'no-store');
+  assert.deepEqual(calls, [
+    { scope: 'profile_posts', userID: '12345678901234567890', cursor: '' },
+    { scope: 'profile_posts', userID: '12345678901234567890', cursor: 'next+/=' }
+  ]);
+});
+
+test('profile posts relay projection rejects malformed provenance, cursors, duplicate IDs and unsafe rows', () => {
+  const page = projectAccountProfilePage(profileResponse());
+  const input = { scope: 'profile_posts', userID: '123', cursor: '' };
+  for (const patch of [{ source: 'threads-public-web' }, { scope: 'profile' }, { error: 'private' }, { pagination: 'unverified' },
+    { nextCursor: 'x'.repeat(513) }, { nextCursor: 'a b' }, { pagination: 'end' }, { posts: Array(26).fill(page.posts[0]) },
+    { posts: [page.posts[0], page.posts[0]] }, { posts: null }]) {
+    assert.throws(() => projectAccountProfilePostsPage({ ...page, ...patch }, input), errorIs('upstream'));
+  }
+  assert.throws(() => projectAccountProfilePostsPage(page, { ...input, userID: 'bad' }), errorIs('upstream'));
+  assert.throws(() => projectAccountProfilePostsPage({ ...page, posts: [{ ...page.posts[0], source: 'threads-public-web' }] }, input), errorIs('upstream'));
+  const safe = projectAccountProfilePostsPage({ ...page, posts: [{ ...page.posts[0], unrelated: 'private',
+    media: [{ kind: 'image', url: IMAGE, unrelated: 'private' }, { kind: 'image', url: 'https://evil.example/a.jpg' }] }] }, input);
+  assert.equal(safe.posts[0].media.length, 1);
+  assert.doesNotMatch(JSON.stringify(safe), /unrelated|private|evil\.example/);
 });
 
 test('account route forwards both variants, cursor, paginationSource and AbortSignal and strips extra response fields', async t => {
@@ -530,4 +682,42 @@ test('loadFeed aborts its pending evaluation and closes the temporary page', asy
   assert.equal(tools(fixture).at(-1).name, 'close_page');
   assert.equal(fixture.messages.some(message => message.method === 'notifications/cancelled'), true);
   release();
+});
+
+test('loadProfilePage serializes profile-page extraction through the shared queue and closes temporary tabs', async t => {
+  const userID = '12345678901234567890';
+  const fixture = clientFor(t, { handle: async (message, defaultResult) => {
+    if (message.params?.name !== 'evaluate_script') return defaultResult(message);
+    const page = profileBrowser({ userID, cursor: 'profile_after' });
+    const result = await runInNewContext(`(${message.params.arguments.function})()`, page.context);
+    return evaluation(plain(await result));
+  } });
+  const result = await fixture.client.loadProfilePage({ userID, cursor: 'profile_after', private_field: 'never serialized' });
+  assert.deepEqual(result, projectAccountProfilePage(profileResponse()));
+  assert.deepEqual(tools(fixture).map(tool => tool.name), ['new_page', 'evaluate_script', 'close_page']);
+  assert.equal(tools(fixture)[0].arguments.url, 'https://www.threads.com/');
+  assert.equal(tools(fixture)[0].arguments.background, true);
+  assert.equal(tools(fixture)[2].arguments.pageId, 8);
+  assert.match(tools(fixture)[1].arguments.function, /BarcelonaProfileThreadsTabRefetchableDirectQuery/);
+  assert.doesNotMatch(tools(fixture)[1].arguments.function, /never serialized/);
+});
+
+test('loadProfilePage validates before spawning and preserves main-page cleanup guard and queue order', async t => {
+  const invalid = clientFor(t);
+  for (const input of [null, {}, { userID: 'author' }, { userID: '1'.repeat(41) }, { userID: '1\n' },
+    { userID: '123', cursor: null }, { userID: '123', cursor: 'x'.repeat(513) }, { userID: '123', cursor: 'x y' }]) {
+    await assert.rejects(invalid.client.loadProfilePage(input), errorIs('invalid_input'));
+  }
+  assert.equal(invalid.spawns, 0);
+  const mainPage = clientFor(t, { pageId: 1 });
+  await mainPage.client.loadProfilePage({ userID: '123' });
+  assert.deepEqual(tools(mainPage).map(tool => tool.name), ['new_page', 'evaluate_script']);
+  const queued = clientFor(t, { handle: async (message, defaultResult) => {
+    if (message.params?.name === 'evaluate_script' && message.params.arguments.function.includes('userID')) {
+      return evaluation({ ok: false, code: 'login_required' });
+    }
+    return defaultResult(message);
+  } });
+  await assert.rejects(queued.client.loadProfilePage({ userID: '123' }), error => errorIs('login_required')(error) && error.code === 'login_required');
+  assert.equal(tools(queued).at(-1).name, 'close_page');
 });

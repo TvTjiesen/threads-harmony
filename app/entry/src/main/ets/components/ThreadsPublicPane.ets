@@ -416,36 +416,49 @@ export struct ThreadsPublicPane {
   }
 
   build() {
-    if (this.accountFeed && !this.officialDetailOpen) {
-      AccountFeedPane({
-        onClose: () => { this.accountFeed = false; },
-        onOpenPost: (post: PublicPost) => { this.official = true; this.openOfficialPost(post); }
-      })
-    } else if (this.official && this.officialDetailOpen) {
-      this.OfficialDetail()
-    } else {
-      Column() {
-      List({ space: 10 }) {
-        ListItem() { this.ReaderHeader() }
-        ForEach(this.posts, (post: PublicPost) => {
-          ListItem() { this.PostRow(post) }
-        }, (post: PublicPost) => (post.source ?? 'mastodon.social') + ':' + post.id)
-        if (!this.official && (this.combined ? this.canAppendCombined() : this.cursor.length > 0 || this.appendNotice.length > 0 && this.cursor.indexOf('=') >= 0)) {
-          ListItem() {
-            Column({ space: 4 }) {
-              if (this.appendNotice) {
-                Text(this.appendNotice).id('threads-public-page-error').width('100%').fontSize('14fp')
-                  .fontColor($r('app.color.timeline_text_body')).accessibilityLevel('yes')
-              }
-              Button(this.busy ? '读取中…' : (this.appendNotice ? '重试下一页' : '加载更多'))
-                .id('threads-public-more').buttonStyle(ButtonStyleMode.TEXTUAL)
-                .constraintSize({ minHeight: 48 }).enabled(!this.busy).onClick(() => { if (this.combined) { this.loadCombined(true); } else { this.load(true); } })
-            }.width('100%').alignItems(HorizontalAlign.Start)
+    Stack() {
+      if (this.accountFeed) {
+        AccountFeedPane({
+          onClose: () => { this.accountFeed = false; },
+          onOpenPost: (post: PublicPost) => { this.official = true; this.openOfficialPost(post); },
+          onOpenAuthor: (username: string) => {
+            this.accountFeed = false;
+            this.official = true;
+            this.officialDetailOpen = false;
+            this.query = username;
+            this.clearResults();
+            this.load(false);
           }
-        }
-      }.id('threads-public-list').width('100%').height('100%').constraintSize({ maxWidth: 680 })
-        .padding({ left: 18, right: 18, top: 14, bottom: 20 }).scrollBar(BarState.Auto)
-    }.width('100%').height('100%').backgroundColor($r('app.color.timeline_surface'))
+        }).visibility(this.officialDetailOpen ? Visibility.None : Visibility.Visible)
+      }
+      if (this.official && this.officialDetailOpen) {
+        this.OfficialDetail()
+      }
+      if (!this.accountFeed && !(this.official && this.officialDetailOpen)) {
+        Column() {
+          List({ space: 10 }) {
+            ListItem() { this.ReaderHeader() }
+            ForEach(this.posts, (post: PublicPost) => {
+              ListItem() { this.PostRow(post) }
+            }, (post: PublicPost) => (post.source ?? 'mastodon.social') + ':' + post.id)
+            if (!this.official && (this.combined ? this.canAppendCombined() : this.cursor.length > 0 || this.appendNotice.length > 0 && this.cursor.indexOf('=') >= 0)) {
+              ListItem() {
+                Column({ space: 4 }) {
+                  if (this.appendNotice) {
+                    Text(this.appendNotice).id('threads-public-page-error').width('100%').fontSize('14fp')
+                      .fontColor($r('app.color.timeline_text_body')).accessibilityLevel('yes')
+                  }
+                  Button(this.busy ? '读取中…' : (this.appendNotice ? '重试下一页' : '加载更多'))
+                    .id('threads-public-more').buttonStyle(ButtonStyleMode.TEXTUAL)
+                    .constraintSize({ minHeight: 48 }).enabled(!this.busy).onClick(() => { if (this.combined) { this.loadCombined(true); } else { this.load(true); } })
+                }.width('100%').alignItems(HorizontalAlign.Start)
+              }
+            }
+          }.id('threads-public-list').width('100%').height('100%').constraintSize({ maxWidth: 680 })
+            .padding({ left: 18, right: 18, top: 14, bottom: 20 }).scrollBar(BarState.Auto)
+        }.width('100%').height('100%').backgroundColor($r('app.color.timeline_surface'))
+      }
     }
+    .width('100%').height('100%')
   }
 }

@@ -45,16 +45,26 @@ function inputFrom(target) {
   if (target.length > 4096 || /[^\x21-\x7e]|#/.test(target)) throw fault('invalid_input');
   const [path, query, extra] = target.split('?');
   const scope = path === '/v1/official/profile' ? 'profile' : path === '/v1/official/post' ? 'post' :
-    path === '/v1/official/media' ? 'media' : path === '/v1/official/account/feed' ? 'feed' : '';
+    path === '/v1/official/media' ? 'media' : path === '/v1/official/account/feed' ? 'feed' :
+    path === '/v1/official/account/profile-posts' ? 'profile_posts' : '';
   if (!scope) throw fault('unavailable');
   if (extra !== undefined || !query) throw fault('invalid_input');
   try { decodeURIComponent(query); } catch { throw fault('invalid_input'); }
   const params = new URLSearchParams(query);
   const keys = [...params.keys()];
   const allowed = scope === 'profile' ? ['username'] : scope === 'post' ? ['username', 'code'] :
-    scope === 'feed' ? ['variant', 'cursor', 'paginationSource'] : ['url'];
-  if (new Set(keys).size !== keys.length || (scope === 'feed' ? !params.has('variant') : keys.length !== allowed.length) ||
-    keys.some(key => !allowed.includes(key))) throw fault('invalid_input');
+    scope === 'feed' ? ['variant', 'cursor', 'paginationSource'] : scope === 'profile_posts' ? ['userID', 'cursor'] : ['url'];
+  if (new Set(keys).size !== keys.length || (scope === 'feed' ? !params.has('variant') :
+      scope === 'profile_posts' ? !params.has('userID') : keys.length !== allowed.length) ||
+      keys.some(key => !allowed.includes(key))) throw fault('invalid_input');
+  if (scope === 'profile_posts') {
+    const userID = params.get('userID') ?? '';
+    const cursor = params.get('cursor') ?? '';
+    if (!/^\d{1,40}(?![\s\S])/.test(userID) || cursor.length > 512 || /[\s\x00-\x1f\x7f-\x9f]/.test(cursor)) {
+      throw fault('invalid_input');
+    }
+    return { scope, userID, cursor };
+  }
   if (scope === 'feed') {
     const variant = params.get('variant');
     const cursor = params.get('cursor') ?? '';
@@ -125,6 +135,28 @@ export function projectAccountFeedPage(page, input) {
     pagination: page.pagination, paginationSource: page.paginationSource, error: '' };
 }
 
+export function projectAccountProfilePostsPage(page, input) {
+  if (!input || input.scope !== 'profile_posts' || typeof input.userID !== 'string' ||
+    !/^\d{1,40}(?![\s\S])/.test(input.userID) || typeof input.cursor !== 'string' || input.cursor.length > 512 ||
+    /[\s\x00-\x1f\x7f-\x9f]/.test(input.cursor) || !page || page.source !== ACCOUNT_SOURCE ||
+    page.scope !== 'profile_posts' || page.error !== '' || !['has_more', 'end'].includes(page.pagination) ||
+    !Array.isArray(page.posts) || page.posts.length > 25 || typeof page.nextCursor !== 'string' ||
+    page.nextCursor.length > 512 || /[\s\x00-\x1f\x7f-\x9f]/.test(page.nextCursor) ||
+    (page.pagination === 'has_more') !== (page.nextCursor.length > 0)) throw fault('upstream');
+  const posts = page.posts.map(post => {
+    if (!post || post.source !== ACCOUNT_SOURCE || !['text', 'image', 'video', 'carousel'].includes(post.mediaType) ||
+      (post.repostedBy !== undefined && (typeof post.repostedBy !== 'string' || !USER.test(post.repostedBy))) ||
+      (post.timestamp !== '' && (typeof post.timestamp !== 'string' || !Number.isFinite(Date.parse(post.timestamp)) ||
+        new Date(post.timestamp).toISOString() !== post.timestamp))) throw fault('upstream');
+    const projected = { ...projectPost({ ...post, source: SOURCE }), source: ACCOUNT_SOURCE };
+    if (post.repostedBy !== undefined) projected.repostedBy = post.repostedBy;
+    return projected;
+  });
+  if (new Set(posts.map(post => post.id)).size !== posts.length) throw fault('upstream');
+  return { source: ACCOUNT_SOURCE, scope: 'profile_posts', posts, nextCursor: page.nextCursor,
+    pagination: page.pagination, error: '' };
+}
+
 export async function startOfficialRelay({ client, port = 18951, timeoutMs = 50_000, maxConcurrent = 2, fetchImpl = globalThis.fetch } = {}) {
   if (!client || typeof client.load !== 'function' || typeof fetchImpl !== 'function' || !Number.isInteger(port) || port < 0 || port > 65535 ||
     !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120_000 || !Number.isInteger(maxConcurrent) || maxConcurrent < 1 || maxConcurrent > 8) throw fault('invalid_input');
@@ -191,6 +223,7 @@ export async function startOfficialRelay({ client, port = 18951, timeoutMs = 50_
     try { input = inputFrom(req.url ?? ''); } catch (error) { return json(res, STATUS[error.code] ?? 400, { error: error.code ?? 'invalid_input' }); }
     if (input.scope === 'media') return handleMedia(req, res, input.url);
     if (input.scope === 'feed' && typeof client.loadFeed !== 'function') return json(res, 503, { error: 'unavailable' });
+    if (input.scope === 'profile_posts' && typeof client.loadProfilePage !== 'function') return json(res, 503, { error: 'unavailable' });
     if (inFlight >= maxConcurrent) return json(res, 429, { error: 'rate_limited' });
     const controller = new AbortController();
     const cancel = () => controller.abort();
@@ -203,12 +236,14 @@ export async function startOfficialRelay({ client, port = 18951, timeoutMs = 50_
     });
     inFlight++;
     const task = Promise.resolve().then(() => input.scope === 'feed' ? client.loadFeed(input, { signal: controller.signal }) :
-      client.load(input, { signal: controller.signal })).finally(() => { inFlight--; });
+      input.scope === 'profile_posts' ? client.loadProfilePage(input, { signal: controller.signal }) :
+        client.load(input, { signal: controller.signal })).finally(() => { inFlight--; });
     try {
       const page = await Promise.race([task, aborted]);
-      json(res, 200, input.scope === 'feed' ? projectAccountFeedPage(page, input) : projectOfficialPage(page, input));
+      json(res, 200, input.scope === 'feed' ? projectAccountFeedPage(page, input) : input.scope === 'profile_posts' ?
+        projectAccountProfilePostsPage(page, input) : projectOfficialPage(page, input));
     } catch (error) {
-      const value = error?.code ?? (input.scope === 'feed' ? error?.message : undefined);
+      const value = error?.code ?? (input.scope === 'feed' || input.scope === 'profile_posts' ? error?.message : undefined);
       const code = Object.hasOwn(STATUS, value) ? value : 'upstream';
       json(res, STATUS[code], { error: code });
     } finally {

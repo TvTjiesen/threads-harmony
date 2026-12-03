@@ -4,10 +4,14 @@ import { AccountFeedPagination, AccountFeedPost, AccountFeedVariant, OfficialAcc
 import { OfficialMedia } from './OfficialMedia';
 import { LengthMetrics } from '@kit.ArkUI';
 
+const ACCOUNT_FEED_FIRST_INDEX: number = 0;
+const ACCOUNT_FEED_AUTHOR_MIN_HEIGHT: number = 48;
+
 @Component
 export struct AccountFeedPane {
   onClose: () => void = () => {};
   onOpenPost: (post: PublicPost) => void = (_post: PublicPost) => {};
+  onOpenAuthor: (username: string) => void = (_username: string): void => {};
   @State private variant: AccountFeedVariant = 'for_you';
   @State private posts: AccountFeedPost[] = [];
   @State private cursor: string = '';
@@ -18,6 +22,8 @@ export struct AccountFeedPane {
   @State private notice: string = '';
   @State private appendNotice: string = '';
   private serial: number = 0;
+  private visibleIndex: number = ACCOUNT_FEED_FIRST_INDEX;
+  private readonly feedScroller: Scroller = new Scroller();
 
   aboutToAppear(): void { this.loadFeed(false); }
 
@@ -44,6 +50,8 @@ export struct AccountFeedPane {
     if (!append) {
       this.notice = '';
       this.appendNotice = '';
+      this.visibleIndex = ACCOUNT_FEED_FIRST_INDEX;
+      this.feedScroller.scrollToIndex(ACCOUNT_FEED_FIRST_INDEX, false, ScrollAlign.START);
     }
     const useCursor = append ? this.cursor : '';
     const useSource = append ? this.paginationSource : '';
@@ -138,8 +146,9 @@ export struct AccountFeedPane {
         Text('由 @' + post.repostedBy + ' 转发').fontSize('13fp')
           .fontColor($r('app.color.timeline_text_secondary'))
       }
-      Text('@' + post.username).fontSize('16fp').fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.timeline_text_primary'))
+      Button('@' + post.username).id('account-feed-author-' + post.id).buttonStyle(ButtonStyleMode.TEXTUAL)
+        .constraintSize({ minHeight: ACCOUNT_FEED_AUTHOR_MIN_HEIGHT }).fontSize('16fp').fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.timeline_text_primary')).onClick(() => { this.onOpenAuthor(post.username); })
       if (post.timestamp.length >= 10) {
         Text(post.timestamp.slice(0, 10)).fontSize('12fp')
           .fontColor($r('app.color.timeline_text_secondary'))
@@ -180,7 +189,7 @@ export struct AccountFeedPane {
       this.TopBar()
       this.SourceCard()
       this.SwitchRow()
-      List({ space: 12 }) {
+      List({ space: 12, scroller: this.feedScroller }) {
         if (this.busy && !this.hasResult) {
           ListItem() {
             Text('正在读取账号首页…').id('account-feed-loading').fontSize('15fp')
@@ -209,7 +218,7 @@ export struct AccountFeedPane {
           ListItem() { this.Footer() }
         }
       }.id('account-feed-list').width('100%').layoutWeight(1).constraintSize({ maxWidth: 680 })
-        .scrollBar(BarState.Auto)
+        .scrollBar(BarState.Auto).onScrollIndex((start: number, _end: number) => { this.visibleIndex = start; })
     }.width('100%').height('100%').padding({ left: 18, right: 18, top: 12 })
       .backgroundColor($r('app.color.timeline_surface'))
   }

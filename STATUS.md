@@ -2,18 +2,21 @@
 
 ## 当前状态快照（2026-12-03）
 
-- **唯一有效分支与基线**：`threads-protocol-capture`（工作树 `C:\tmp\threads-protocol-capture`，已推进至主题与动效自定义、真实账号首页协议实证与原生 `AccountFeedPane`、双模拟器回归与发版脱敏门禁；尚未配置 upstream 推送）。
-- **当前真实阶段**：**原生体验壳（含可自定义外观模式、4 套高对比度主题配色与 3 套优雅动效风格，已移除旧「减少动效」开关）、官方公开媒体与账号首页框架均已完成实编签装与手机模拟器实测；真实已登录账号实时拉流与 Pura X View 真机验收待推进。**
-  - ✅ **主题与动效自定义实机验收（2026-12-03，`ThreadsHarmonyPhone` 签名 HAP `1,977,549 B`）**：
-    - 移除应用内「减少动效」开关与 `AccessibilityKit` 减动效监听；新增 [AppearanceConfig.ets](app/entry/src/main/ets/model/AppearanceConfig.ets) 与双套 `base/dark` `color.json` 主题资源（`跟随系统/浅色/深色`、`暖墨纸感/松青温纸/绯红经典/雾蓝清境` 全部 WCAG ≥ 4.5:1、`灵动自然 320ms / 柔和舒缓 440ms / 干脆利落 220ms`）；
-    - CodeArts `harmony_check` 复检 `AppearanceConfig.ets` **22/22 全过（R003/R008 清零）**、`SettingsPane.ets` **0 Error / 0 a11y**；全量 Node 回归 **356/356 通过**、`8/8` 防泄漏自检通过；
-    - 手机模拟器实跑主链 7/7、外观切换 5/5（确认旧开关已移除→实切深色+松青温纸+柔和舒缓→强杀冷重启验证偏好完整恢复→切浅色+干脆利落并回归跟随系统+灵动自然）与 `hilog` 零凭据审计全过。
-  - ✅ **真实账号首页协议脱敏实证与原生接入（2026-12-02）**：基于已即刻销毁的 HAR 脱敏报告实证 `BarcelonaFeedDirectQuery`（`for_you`/`following`）与 `BarcelonaFeedPaginationDirectQuery`（游标分页），落地 [official-account-feed.mjs](tools/threads-data/official-account-feed.mjs)、`GET /v1/official/account/feed` 与原生 [AccountFeedPane.ets](app/entry/src/main/ets/components/AccountFeedPane.ets)（手机模拟器 UI/切换/`401 login_required` 闭环 4/4 与 `@threads` 公开媒体 4/4 通过）。
-  - ⏳ **未完成**：用独立已登录浏览器会话实机跑通账号首页真实帖子/翻页列表、原生搜索与账号互动（点赞/回复/发帖需授权）、Pura X View 真机签装与 DevEco Profiler 帧率基线、最终内测发版打包收口。
+- **唯一有效分支与基线**：`threads-protocol-capture`（工作树 `C:\tmp\threads-protocol-capture`，已推进至账号作者分页与保读位跳转、主题与动效自定义、三类模拟器实机回归与升级/回滚自动验收；尚未配置 upstream 推送）。
+- **当前真实阶段**：**所有离线工程、三类模拟器（手机/平板/升级专用机）全套回归、主题与动效自定义、官方公开媒体、账号首页/作者分页协议及干净安装/覆盖升级/卸载重置自动门禁均已实机过关；剩余收口项全部依赖用户本人参与（已登录浏览器会话实时拉流、Pura X View 真机签装与 Profiler 采样、授权写操作/发版决策）。**
+  - ✅ **三模拟器最新签名包实机验收（2026-12-03，签名 HAP `1,986,745 B`，SHA-256 `1e7695e5...`）**：
+    - `ThreadsHarmonyPhone`（API 26，1280×2695）：主链 7/7、原生 `AccountFeedPane`（为你/关注中/未登录 401 重试/返回）4/4、官方 `@threads` 媒体与公开回复 4/4；5 样本 `home-idle` PSS 基线中位数 **`87,514 kB`**（P95 `87,514 kB`，`smallSample: true`）。
+    - `ThreadsUpgradeScratch`（API 26 专用升级机）：新工具 [tools/upgrade-rollback-smoke.mjs](tools/upgrade-rollback-smoke.mjs) **4/4 全过**（干净安装→设松青温纸与柔和舒缓 440ms→同签名覆盖升级偏好完整保留→卸载重装干净复位默认值→`hilog` 零凭据脱敏审计通过）。
+    - `ThreadsHarmonyTablet`（API 26，2880×1834）：宽屏侧栏通过、主链 7/7、写帖输入隔离 3/3、宽屏外观自定义与冷重启持久化 5/5；5 样本 `home-idle` PSS 基线中位数 **`79,503 kB`**（P95 `79,504 kB`，`smallSample: true`）。
+  - ✅ **账号协议深化与规范门禁（2026-12-03）**：
+    - 新增已由 HAR 实证的作者主页游标分页 `BarcelonaProfileThreadsTabRefetchableDirectQuery`（`GET /v1/official/account/profile-posts`、`requestOfficialAccountProfilePage`），在 `AccountFeedPane` 补齐 `@作者` 直达官方主页与进详情保读位不销毁；
+    - 移除旧「减少动效」开关，落地 [AppearanceConfig.ets](app/entry/src/main/ets/model/AppearanceConfig.ets)（双套 `base/dark` `color.json` 4 套 WCAG ≥ 4.5:1 主题配色 + 3 套优雅动效风格）；
+    - CodeArts `harmony_check` 本轮核心文件全 **0 Error / 0 a11y**；全量 Node 回归 **381/381 通过**、`8/8` 防泄漏自检通过。
+  - ⏳ **仅余需用户配合的真机/账号收口项**：
+    1. 已登录浏览器会话下的账号首页/关注中/作者分页实时拉流与原生搜索实测，以及明确授权后的真实账号互动（点赞/回复/发帖）；
+    2. **Pura X View 真机**签装对照（阔直板形态，折叠/外屏不适用）与 DevEco Profiler 正式 Launch/Frame 采样；
+    3. 最终正式内测包发布与 `git push`。
 - **设备口径纠偏**：Pura X View 为阔直板手机，旧文档中的折叠/外屏验收不适用。
-- **接下来 2 个核心里程碑**：
-  1. **补齐账号搜索与真实已登录会话实测**：在独立已登录会话完成 `AccountFeedPane` 首页/关注中/下一页实机拉流对比，并补齐搜索与授权互动。
-  2. **Pura X View 真机签装 & 发版升级/回滚自动验收**：固定提交签装 Pura X View 验证阔直板表现与 Profiler 基线，并补全干净安装/覆盖升级/回滚验收。
 
 > 跨平台规范入口见 [`AGENTS.md`](AGENTS.md)。以下为历史迭代归档（保留作证据，不代表最新阶段）。
 

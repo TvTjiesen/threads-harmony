@@ -234,3 +234,46 @@ test('a late system-link rejection cannot replace the recovery address after a r
   await setImmediate();
   assert.equal(env.page.externalPageFailedUrl, nextPost);
 });
+
+test('login 302 redirects settle busy state instead of hanging until watchdog timeout', () => {
+  const env = fixture();
+  const loginStart = `${home}login`;
+  const loginRedirected = 'https://www.instagram.com/accounts/login/?next=%2Fthreads';
+  const metaCenter = 'https://accountscenter.instagram.com/profiles/';
+  assert.equal(env.fire('onLoadIntercept', { data: request(loginStart) }), false);
+  assert.equal(env.page.busy, true);
+  assert.equal(env.watchdogs.size, 1);
+  env.fire('onPageBegin', { url: loginRedirected });
+  env.fire('onPageEnd', { url: loginRedirected });
+  assert.equal(env.page.busy, false, 'redirected login page must clear the loading spinner');
+  assert.equal(env.watchdogs.size, 0, 'redirected login page must cancel the 20s watchdog');
+  assert.equal(env.page.banner, '');
+
+  assert.equal(env.fire('onLoadIntercept', { data: request(metaCenter) }), false,
+    'Meta Accounts Center host must be allowed during login');
+  env.fire('onPageEnd', { url: metaCenter });
+  assert.equal(env.page.busy, false);
+});
+
+test('onWindowNew loads allowed official login popups in-place and blocks off-site popups', () => {
+  const env = fixture();
+  const popupControllers = [];
+  const popupUrl = 'https://www.instagram.com/accounts/login/?source=threads_header';
+  env.fire('onWindowNew', {
+    targetUrl: popupUrl,
+    handler: { setWebController(value) { popupControllers.push(value); } },
+  });
+  assert.deepEqual(popupControllers, [null]);
+  assert.equal(env.loads.at(-1), popupUrl);
+  assert.equal(env.page.busy, true);
+  env.fire('onPageEnd', { url: popupUrl });
+  assert.equal(env.page.busy, false);
+
+  env.fire('onWindowNew', {
+    targetUrl: 'https://evil.example/phish',
+    handler: { setWebController(value) { popupControllers.push(value); } },
+  });
+  assert.deepEqual(popupControllers, [null, null]);
+  assert.equal(env.loads.at(-1), popupUrl, 'off-site popup must never navigate');
+  assert.match(env.page.banner, /已拦截站外跳转/);
+});

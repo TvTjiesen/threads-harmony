@@ -481,13 +481,17 @@ struct Timeline {
     this.animationTriggers = this.timelinePosts.map((_post: MockPost) => -1);
   }
 
-  private async openWeb(): Promise<void> {
+  private async openWeb(loginMode: boolean = false): Promise<void> {
     if (this.openingWeb) {
       return;
     }
     this.openingWeb = true;
     try {
-      await router.pushUrl({ url: 'pages/Index' });
+      if (loginMode) {
+        await router.pushUrl({ url: 'pages/Index', params: { mode: 'login' } });
+      } else {
+        await router.pushUrl({ url: 'pages/Index' });
+      }
     } catch (_error) {
       this.inform('网页暂时无法打开，请稍后重试。');
     } finally {
@@ -928,7 +932,7 @@ struct Timeline {
   }
 
   private handleHomeLoginAction(): void {
-    if (this.sessionLoggedIn) { this.selectTab(ShellTab.Profile); } else { this.openWeb(); }
+    if (this.sessionLoggedIn) { this.selectTab(ShellTab.Profile); } else { this.openWeb(true); }
   }
 
   private signOutThreads(): void {
@@ -2403,7 +2407,7 @@ struct Timeline {
           onToggleLike: (item: PublicPost) => this.toggleLiveLike(item),
           onToggleSave: (item: PublicPost) => this.toggleLiveSave(item),
           onShare: (item: PublicPost) => this.shareOfficialPost(item),
-          onOpenLogin: () => { this.openWeb(); }
+          onOpenLogin: () => { this.openWeb(true); }
         })
       }.hideTitleBar(true).backgroundColor($r('app.color.timeline_surface'))
         .onBackPressed(() => { this.closePost(); return true; })
@@ -2558,7 +2562,7 @@ struct Timeline {
   ActivityRoot() {
     ActivityPane({ entries: this.activityEntries(), themeAccent: this.themeAccent, motionStyle: this.motionStyle,
       onOpen: (entry: ActivityEntry) => this.openActivityPost(entry, 'activity-entry-' + entry.id),
-      onOpenLogin: () => { this.openWeb(); },
+      onOpenLogin: () => { this.openWeb(true); },
       onOpenAuthor: (username: string) => this.openOfficialAuthor(username) })
   }
 
@@ -2593,7 +2597,7 @@ struct Timeline {
         onToggleLike: (item: PublicPost) => this.toggleLiveLike(item),
         onToggleSave: (item: PublicPost) => this.toggleLiveSave(item),
         onShare: (item: PublicPost) => this.shareOfficialPost(item),
-        onOpenLogin: () => { this.openWeb(); },
+        onOpenLogin: () => { this.openWeb(true); },
         onOpenCompose: () => this.openComposer(),
         onOpenProfile: () => this.selectTab(ShellTab.Profile)
       }).layoutWeight(1).width('100%').constraintSize({ maxWidth: MAX_LIST_WIDTH })

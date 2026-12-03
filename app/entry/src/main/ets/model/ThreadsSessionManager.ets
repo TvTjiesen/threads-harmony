@@ -47,12 +47,27 @@ export function parseThreadsCookieHeader(rawCookie: string): ParsedCookieTokens 
 }
 
 export function readLiveThreadsCookie(): string {
-  try {
-    const cookie = webview.WebCookieManager.fetchCookieSync('https://www.threads.com');
-    return typeof cookie === 'string' ? cookie : '';
-  } catch (_error) {
-    return '';
+  const origins: string[] = ['https://www.threads.com', 'https://threads.com', 'https://www.threads.net'];
+  const merged: string[] = [];
+  const seen = new Set<string>();
+  for (const origin of origins) {
+    try {
+      const cookie = webview.WebCookieManager.fetchCookieSync(origin);
+      if (typeof cookie !== 'string' || cookie.length === 0) { continue; }
+      for (const rawPart of cookie.split(';')) {
+        const part = rawPart.trim();
+        const eq = part.indexOf('=');
+        if (eq <= 0) { continue; }
+        const name = part.slice(0, eq).trim().toLowerCase();
+        if (!name || seen.has(name)) { continue; }
+        seen.add(name);
+        merged.push(part);
+      }
+    } catch (_error) {
+      // Ignore individual origin lookup failures.
+    }
   }
+  return merged.join('; ');
 }
 
 function currentThreadsSessionSnapshot(): ThreadsSessionSnapshot {

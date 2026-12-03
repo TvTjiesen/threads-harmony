@@ -7,8 +7,11 @@ import { common } from '@kit.AbilityKit';
 const HOME_URL: string = 'https://www.threads.com/';
 const TOP_LEVEL_HOSTS: string[] = [
   'www.threads.com', 'threads.com', 'www.threads.net', 'threads.net',
-  'www.instagram.com', 'instagram.com', 'accountscenter.facebook.com',
-  'www.facebook.com', 'facebook.com', 'm.facebook.com', 'auth.meta.com'
+  'www.instagram.com', 'instagram.com', 'm.instagram.com',
+  'accountscenter.instagram.com', 'accountscenter.facebook.com',
+  'www.facebook.com', 'facebook.com', 'm.facebook.com',
+  'web.facebook.com', 'mbasic.facebook.com',
+  'auth.meta.com', 'accounts.meta.com', 'www.meta.com', 'meta.com'
 ];
 const PREF_NAME: string = 'threads_settings';
 const KEY_PROXY: string = 'proxy';
@@ -99,6 +102,7 @@ struct Index {
   @State private webReady: boolean = false;
   private loadAttempt: number = 0;
   private activeMainFrame: string = '';
+  private supersededMainFrames: string[] = [];
   private retryTarget: string = HOME_URL;
   private loadWatchdog: number | undefined = undefined;
   @State private browserFallback: boolean = false;
@@ -117,22 +121,26 @@ struct Index {
 
   private refreshSessionBanner(): void {
     try {
-      const raw = webview.WebCookieManager.fetchCookieSync('https://www.threads.com');
-      if (typeof raw !== 'string' || raw.length === 0) {
-        this.sessionDetected = false;
-        return;
-      }
+      const origins: string[] = ['https://www.threads.com', 'https://threads.com', 'https://www.threads.net'];
       let hasUid = false;
       let hasSid = false;
-      for (const part of raw.split(';')) {
-        const eq = part.indexOf('=');
-        if (eq < 0) { continue; }
-        const key = part.slice(0, eq).trim().toLowerCase();
-        const val = part.slice(eq + 1).trim();
-        if (key === 'ds_user_id' && /^[0-9]{1,30}$/.test(val)) { hasUid = true; }
-        if (key === 'sessionid' && val.length >= 8) { hasSid = true; }
+      for (const origin of origins) {
+        const raw = webview.WebCookieManager.fetchCookieSync(origin);
+        if (typeof raw !== 'string' || raw.length === 0) { continue; }
+        for (const part of raw.split(';')) {
+          const eq = part.indexOf('=');
+          if (eq < 0) { continue; }
+          const key = part.slice(0, eq).trim().toLowerCase();
+          const val = part.slice(eq + 1).trim();
+          if (key === 'ds_user_id' && /^[0-9]{1,30}$/.test(val)) { hasUid = true; }
+          if (key === 'sessionid' && val.length >= 8) { hasSid = true; }
+        }
       }
-      this.sessionDetected = hasUid && hasSid;
+      const nextDetected = hasUid && hasSid;
+      if (nextDetected && !this.sessionDetected) {
+        try { webview.WebCookieManager.saveCookieAsync(); } catch (_saveErr) {}
+      }
+      this.sessionDetected = nextDetected;
     } catch (_error) {
       this.sessionDetected = false;
     }
@@ -265,7 +273,7 @@ struct Index {
     }
     if (appProxy.hasApplied || saved === '') {
       this.startupPaused = false;
-      this.loadHome();
+      this.loadInitialTarget();
       return;
     }
     const rule: string = typeof saved === 'string' ? normalizeProxy(saved) : '';
@@ -452,7 +460,20 @@ struct Index {
   }
 
   private beginLoading(key: string): void {
+    const previousKey = this.activeMainFrame;
     this.finishLoading();
+    if (!Array.isArray(this.supersededMainFrames)) {
+      this.supersededMainFrames = [];
+    }
+    if (previousKey && previousKey !== key) {
+      if (this.supersededMainFrames.length >= 16) {
+        this.supersededMainFrames = [];
+      }
+      if (!this.supersededMainFrames.includes(previousKey)) {
+        this.supersededMainFrames.push(previousKey);
+      }
+    }
+    this.supersededMainFrames = this.supersededMainFrames.filter((item: string) => item !== key);
     this.activeMainFrame = key;
     const attempt = this.loadAttempt;
     this.busy = true;
@@ -473,6 +494,33 @@ struct Index {
     this.retryTarget = publicThreadsTarget(target) || HOME_URL;
     this.banner = message;
     this.browserFallback = true;
+  }
+
+  private loadInitialTarget(): void {
+    let wantsLogin = false;
+    try {
+      const params = router.getParams() as Record<string, Object> | undefined;
+      if (params !== undefined && params !== null && params['mode'] === 'login') {
+        wantsLogin = true;
+      }
+    } catch (_error) {
+      wantsLogin = false;
+    }
+    if (wantsLogin) {
+      if (!this.canNavigate()) {
+        return;
+      }
+      const loginUrl = `${HOME_URL}login`;
+      this.retryTarget = HOME_URL;
+      this.beginLoading(loginUrl);
+      try {
+        this.controller.loadUrl(loginUrl);
+      } catch (_error) {
+        this.failLoading('应用内网页尚未就绪，可重试或用系统浏览器打开。', HOME_URL);
+      }
+      return;
+    }
+    this.loadHome();
   }
 
   private loadHome(): void {
@@ -536,7 +584,14 @@ struct Index {
     }
     const key = mainFrameKey(target);
     if (this.activeMainFrame && key !== this.activeMainFrame) {
-      return;
+      if (Array.isArray(this.supersededMainFrames) && this.supersededMainFrames.includes(key)) {
+        return;
+      }
+      if (this.busy) {
+        this.activeMainFrame = key;
+      } else {
+        return;
+      }
     }
     this.retryTarget = publicThreadsTarget(target) || HOME_URL;
     if (!this.busy) {
@@ -824,12 +879,33 @@ struct Index {
 
       Web({ src: 'about:blank', controller: this.controller })
         .width('100%').layoutWeight(1)
-        .javaScriptAccess(true).domStorageAccess(true).fileAccess(false)
-        .mixedMode(MixedMode.None).multiWindowAccess(false)
+        .javaScriptAccess(true).domStorageAccess(true).databaseAccess(true).fileAccess(false)
+        .mixedMode(MixedMode.None).multiWindowAccess(true)
         .onControllerAttached(() => {
           if (!this.webReady) {
             this.webReady = true;
             this.initializeNetwork();
+          }
+        })
+        .onWindowNew((event) => {
+          event.handler.setWebController(null);
+          const target = event.targetUrl;
+          if (!target || target === 'about:blank' || !this.canNavigate()) {
+            return;
+          }
+          const key = mainFrameKey(target);
+          if (key === '') {
+            if (!this.browserFallback) {
+              this.failLoading('已拦截站外跳转。可重新加载 Threads，或在系统浏览器打开官网。');
+            }
+            return;
+          }
+          this.retryTarget = publicThreadsTarget(target) || HOME_URL;
+          this.beginLoading(key);
+          try {
+            this.controller.loadUrl(target);
+          } catch (_error) {
+            this.failLoading('应用内网页尚未就绪，可重试或用系统浏览器打开。', this.retryTarget);
           }
         })
         .onLoadIntercept((event) => {
@@ -860,9 +936,20 @@ struct Index {
           this.handlePageBegin(event.url);
         })
         .onPageEnd((event) => {
-          if (this.isActiveMainFrame(event.url)) {
+          const key = mainFrameKey(event.url);
+          const superseded = Array.isArray(this.supersededMainFrames) && this.supersededMainFrames.includes(key);
+          if (this.isActiveMainFrame(event.url) ||
+            (this.canNavigate() && this.busy && key !== '' && !superseded)) {
             this.finishLoading();
           }
+          this.refreshSessionBanner();
+        })
+        .onProgressChange((event) => {
+          if (event && event.newProgress >= 100) {
+            this.refreshSessionBanner();
+          }
+        })
+        .onRefreshAccessedHistory(() => {
           this.refreshSessionBanner();
         })
         .onErrorReceive((event) => {

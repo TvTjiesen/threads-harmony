@@ -7,6 +7,7 @@ import { ParsedCookieTokens, parseThreadsCookieHeader, readLiveThreadsCookie,
 
 const THREADS_ORIGIN = 'https://www.threads.com';
 const IG_APP_ID = '238260118697367';
+const BROWSER_UA = 'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
 const MAX_BODY = 524288;
 const TIMEOUT_MS = 25000;
 const TOKEN_TTL_MS = 20 * 60 * 1000;
@@ -547,6 +548,7 @@ async function ensureAuthTokens(cookie: string, parsed: ParsedCookieTokens): Pro
   }
   const reply = await sendHttp(`${THREADS_ORIGIN}/`, http.RequestMethod.GET, {
     'Cookie': cookie,
+    'User-Agent': BROWSER_UA,
     'Accept': 'text/html,application/xhtml+xml',
     'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8'
   });
@@ -571,10 +573,14 @@ async function postGraphql(path: string, friendlyName: string, docId: string,
   await ensureAuthTokens(cookie, parsed);
   const headers: Record<string, string> = {
     'Cookie': cookie,
+    'User-Agent': BROWSER_UA,
     'Content-Type': 'application/x-www-form-urlencoded',
     'Accept': '*/*',
     'Origin': THREADS_ORIGIN,
     'Referer': `${THREADS_ORIGIN}/`,
+    'Sec-Fetch-Site': 'same-origin',
+    'Sec-Fetch-Mode': 'cors',
+    'X-ASBD-ID': '129477',
     'X-IG-App-ID': IG_APP_ID,
     'X-FB-Friendly-Name': friendlyName
   };
@@ -730,10 +736,14 @@ async function postRestMutation(path: string, formPairs: string[][]): Promise<Na
   }
   const headers: Record<string, string> = {
     'Cookie': cookie,
+    'User-Agent': BROWSER_UA,
     'Content-Type': 'application/x-www-form-urlencoded',
     'Accept': '*/*',
     'Origin': THREADS_ORIGIN,
     'Referer': `${THREADS_ORIGIN}/`,
+    'Sec-Fetch-Site': 'same-origin',
+    'Sec-Fetch-Mode': 'cors',
+    'X-ASBD-ID': '129477',
     'X-IG-App-ID': IG_APP_ID,
     'X-Requested-With': 'XMLHttpRequest'
   };

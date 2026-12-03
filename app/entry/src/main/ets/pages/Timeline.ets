@@ -24,6 +24,10 @@ import { ReadingTabs } from '../components/ReadingTabs';
 import { SettingsPane } from '../components/SettingsPane';
 import { ThreadsPublicPane } from '../components/ThreadsPublicPane';
 import { FederatedDetail } from '../components/FederatedDetail';
+import { AppearanceSheet } from '../components/AppearanceSheet';
+import { LiveHomeFeed } from '../components/LiveHomeFeed';
+import { OfficialThreadDetail } from '../components/OfficialThreadDetail';
+import { OfficialAuthorSheet } from '../components/OfficialAuthorSheet';
 import { PublicPost } from '../model/ThreadsReader';
 import { accentColorResource, MotionStyle, motionPresetOf, normalizeMotionStyle, normalizeThemeAccent,
   normalizeThemeMode, onAccentColorResource, ThemeAccent, ThemeMode, THEME_MODE_KEY, THEME_ACCENT_KEY,
@@ -38,6 +42,8 @@ const REPLY_LIMIT = LOCAL_REPLY_BODY_LIMIT;
 const POST_DETAIL = 'PostDetail';
 const PUBLIC_THREADS = 'PublicThreads';
 const PUBLIC_THREAD_DETAIL = 'PublicThreadDetail';
+const OFFICIAL_THREAD_DETAIL = 'OfficialThreadDetail';
+const OFFICIAL_AUTHOR_PROFILE = 'OfficialAuthorProfile';
 const POST_COMPOSER = 'PostComposer';
 const POST_DRAFT_LIMIT = LOCAL_POST_BODY_LIMIT;
 const POST_SETTINGS = 'Settings';
@@ -198,6 +204,11 @@ struct Timeline {
   @State private previewVideo: PostVideoAttachment | undefined = undefined;
   @State private playerVideo: PostVideoAttachment | undefined = undefined;
   @State private publicDetailPost: PublicPost | undefined = undefined;
+  @State private appearanceSheetOpen: boolean = false;
+  @State private liveLikedKeys: string[] = [];
+  @State private liveSavedKeys: string[] = [];
+  @State private activeOfficialPost: PublicPost | undefined = undefined;
+  @State private activeOfficialAuthor: string = 'threads';
   @State private publicDetailRelay: boolean = false;
   @State private publicDetailSource: string = 'mastodon.social';
   @State private videoDestinationVisible: boolean = false;
@@ -881,6 +892,48 @@ struct Timeline {
     this.publicDetailRelay = relay;
     this.publicDetailSource = source;
     this.detailPaths.pushPath({ name: PUBLIC_THREAD_DETAIL }, this.allowsPageTransition());
+  }
+
+  private openOfficialThreadDetail(post: PublicPost): void {
+    this.rememberReadingPosition();
+    this.timelineVisible = false;
+    this.activeOfficialPost = post;
+    this.detailPaths.pushPath({ name: OFFICIAL_THREAD_DETAIL, onPop: () => this.onPageShow() }, this.allowsPageTransition());
+  }
+
+  private openOfficialAuthor(username: string): void {
+    const cleaned = username.trim().replace(/^@/, '');
+    if (!cleaned) { return; }
+    this.rememberReadingPosition();
+    this.timelineVisible = false;
+    this.activeOfficialAuthor = cleaned;
+    this.detailPaths.pushPath({ name: OFFICIAL_AUTHOR_PROFILE, onPop: () => this.onPageShow() }, this.allowsPageTransition());
+  }
+
+  private toggleLiveLike(post: PublicPost): void {
+    if (this.liveLikedKeys.includes(post.id)) {
+      this.liveLikedKeys = this.liveLikedKeys.filter((id: string) => id !== post.id);
+    } else {
+      this.liveLikedKeys = [...this.liveLikedKeys, post.id];
+    }
+  }
+
+  private toggleLiveSave(post: PublicPost): void {
+    if (this.liveSavedKeys.includes(post.id)) {
+      this.liveSavedKeys = this.liveSavedKeys.filter((id: string) => id !== post.id);
+    } else {
+      this.liveSavedKeys = [...this.liveSavedKeys, post.id];
+    }
+  }
+
+  private shareOfficialPost(post: PublicPost): void {
+    if (!post.permalink) { return; }
+    try {
+      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, post.permalink);
+      pasteboard.getSystemPasteboard().setData(data).catch(() => {});
+    } catch (_error) {
+      // Ignore pasteboard unavailability in test contexts.
+    }
   }
 
   private openAuthor(id: string): void {
@@ -2221,6 +2274,42 @@ struct Timeline {
         }
       }.hideTitleBar(true).backgroundColor($r('app.color.timeline_surface'))
         .onBackPressed(() => { this.closePost(); return true; })
+    } else if (name === OFFICIAL_THREAD_DETAIL) {
+      NavDestination() {
+        if (this.activeOfficialPost !== undefined) {
+          OfficialThreadDetail({
+            post: this.activeOfficialPost,
+            themeAccent: this.themeAccent,
+            motionStyle: this.motionStyle,
+            likedKeys: this.liveLikedKeys,
+            savedKeys: this.liveSavedKeys,
+            onClose: () => this.closePost(),
+            onOpenAuthor: (username: string) => this.openOfficialAuthor(username),
+            onToggleLike: (item: PublicPost) => this.toggleLiveLike(item),
+            onToggleSave: (item: PublicPost) => this.toggleLiveSave(item),
+            onShare: (item: PublicPost) => this.shareOfficialPost(item),
+            onOpenWeb: () => { this.openWeb(); }
+          })
+        }
+      }.hideTitleBar(true).backgroundColor($r('app.color.timeline_surface'))
+        .onBackPressed(() => { this.closePost(); return true; })
+    } else if (name === OFFICIAL_AUTHOR_PROFILE) {
+      NavDestination() {
+        OfficialAuthorSheet({
+          username: this.activeOfficialAuthor,
+          themeAccent: this.themeAccent,
+          motionStyle: this.motionStyle,
+          likedKeys: this.liveLikedKeys,
+          savedKeys: this.liveSavedKeys,
+          onClose: () => this.closePost(),
+          onOpenPost: (item: PublicPost) => this.openOfficialThreadDetail(item),
+          onToggleLike: (item: PublicPost) => this.toggleLiveLike(item),
+          onToggleSave: (item: PublicPost) => this.toggleLiveSave(item),
+          onShare: (item: PublicPost) => this.shareOfficialPost(item),
+          onOpenLogin: () => { this.openWeb(); }
+        })
+      }.hideTitleBar(true).backgroundColor($r('app.color.timeline_surface'))
+        .onBackPressed(() => { this.closePost(); return true; })
     } else if (name === POST_SETTINGS) {
       NavDestination() {
         SettingsPane({
@@ -2277,36 +2366,80 @@ struct Timeline {
   }
 
   @Builder
+  AppearanceQuickSheet() {
+    AppearanceSheet({
+      themeMode: this.themeMode,
+      themeAccent: this.themeAccent,
+      motionStyle: this.motionStyle,
+      saving: this.appearanceSaving,
+      onThemeModeChange: (mode: ThemeMode) => { this.saveAppearancePreferences(mode, this.themeAccent, this.motionStyle); },
+      onThemeAccentChange: (accent: ThemeAccent) => { this.saveAppearancePreferences(this.themeMode, accent, this.motionStyle); },
+      onMotionStyleChange: (style: MotionStyle) => { this.saveAppearancePreferences(this.themeMode, this.themeAccent, style); },
+      onOpenFullSettings: () => {
+        this.appearanceSheetOpen = false;
+        this.openSettings();
+      },
+      onClose: () => { this.appearanceSheetOpen = false; }
+    })
+  }
+
+  @Builder
   Toolbar() {
-    Column({ space: 7 }) {
+    Column({ space: 8 }) {
       Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, justifyContent: FlexAlign.SpaceBetween,
         space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } }) {
-        Text('Threads').fontSize(28).fontWeight(FontWeight.Bold).fontColor($r('app.color.timeline_text_primary'))
-        Text('本机预览').fontSize(12).fontColor($r('app.color.timeline_text_secondary'))
+        Row({ space: 8 }) {
+          Stack() {
+            Circle().width(28).height(28).fill(this.activeAccentColor())
+            Text('@').fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.activeOnAccentColor())
+          }.width(28).height(28)
+            .animation({ duration: this.appearanceReady ? motionPresetOf(this.motionStyle).durationMs : 0, curve: Curve.EaseOut })
+          Text('Threads').fontSize(26).fontWeight(FontWeight.Bold).fontColor($r('app.color.timeline_text_primary'))
+        }.alignItems(VerticalAlign.Center)
+        Row({ space: 6 }) {
+          Button({ type: ButtonType.Capsule }) {
+            Row({ space: 6 }) {
+              Circle().width(10).height(10).fill(this.activeAccentColor())
+              Text('外观').fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('app.color.timeline_text_primary'))
+            }.alignItems(VerticalAlign.Center)
+          }.id('home-appearance-btn').buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minHeight: 44 })
+            .padding({ left: 12, right: 12 }).backgroundColor($r('app.color.timeline_surface_muted'))
+            .onClick(() => { this.appearanceSheetOpen = true; })
+          Button('登录', { type: ButtonType.Capsule }).id('home-login-btn').buttonStyle(ButtonStyleMode.TEXTUAL)
+            .constraintSize({ minHeight: 44 }).padding({ left: 12, right: 12 })
+            .fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.activeOnAccentColor())
+            .backgroundColor(this.activeAccentColor())
+            .animation({ duration: this.appearanceReady ? motionPresetOf(this.motionStyle).durationMs : 0, curve: Curve.EaseOut })
+            .onClick(() => { this.openWeb(); })
+        }.alignItems(VerticalAlign.Center)
       }.width('100%')
       TabSegmentButtonV2({ items: this.feedSegments, itemMaxFontScale: 2, selectedIndex: this.followingOnly ? 1 : 0,
         $selectedIndex: (index: number) => this.selectFeed(index === 1) })
-        .id('feed-segment').width(this.fontScale >= LARGE_TEXT_SCALE ? '100%' : 176)
-      this.LibraryStatus()
+        .id('feed-segment').width(this.fontScale >= LARGE_TEXT_SCALE ? '100%' : 196)
     }.width('100%').constraintSize({ maxWidth: MAX_LIST_WIDTH }).alignItems(HorizontalAlign.Start)
-      .padding({ left: 18, right: 18, top: 10, bottom: 8 })
+      .padding({ left: 16, right: 16, top: 10, bottom: 8 })
   }
 
   @Builder
   SearchRoot() {
     DiscoveryPane({ query: this.searchQuery, mode: this.discoveryMode, authors: this.discoveryAuthors(),
-      topics: DISCOVERY_TOPICS, hasPosts: this.discoveryPosts().length > 0,
+      topics: DISCOVERY_TOPICS, hasPosts: this.discoveryPosts().length > 0, themeAccent: this.themeAccent,
       posts: () => { this.DiscoveryPostRows() }, status: () => { this.LibraryStatus() },
       onQuery: (value: string) => { this.searchQuery = value; },
       onMode: (value: number) => { this.discoveryMode = value === 1 ? 1 : 0; },
       onAuthor: (id: string) => this.openAuthor(id),
       onTopic: (topic: string) => { this.searchQuery = topic; this.discoveryMode = 0; },
-      onPublicThreads: () => this.openPublicThreads() })
+      onPublicThreads: () => this.openPublicThreads(),
+      onOpenOfficialAuthor: (username: string) => this.openOfficialAuthor(username) })
   }
 
   @Builder
   ProfileRoot() {
     LibraryHub({ identity: this.identity, mode: this.libraryMode, mediaMode: this.profileMediaMode,
+      themeAccent: this.themeAccent, motionStyle: this.motionStyle,
+      postCount: this.library?.posts?.length ?? 0,
+      savedCount: (this.savedIds?.length ?? 0) + (this.liveSavedKeys?.length ?? 0),
+      likedCount: (this.likedIds?.length ?? 0) + (this.liveLikedKeys?.length ?? 0),
       onMediaMode: (value: number) => { this.profileMediaMode = value; },
       hasItems: this.libraryMode === 3 ? this.localReplies.length > 0 : this.profilePosts().length > 0,
       busy: this.libraryLoading || this.libraryBusy || this.identityBusy,
@@ -2316,18 +2449,20 @@ struct Timeline {
       onBrowse: () => this.selectTab(ShellTab.Home),
       items: () => { this.ProfileItems() }, onMode: (value: number) => { this.libraryMode = value; },
       onEdit: () => { this.openIdentity(); }, onCompose: () => this.openComposer(), onSettings: () => this.openSettings(),
-      onWeb: () => { this.openWeb(); } })
+      onWeb: () => { this.openWeb(); }, onOpenAppearance: () => { this.appearanceSheetOpen = true; } })
   }
 
   @Builder
   ActivityRoot() {
-    ActivityPane({ entries: this.activityEntries(),
-      onOpen: (entry: ActivityEntry) => this.openActivityPost(entry, 'activity-entry-' + entry.id) })
+    ActivityPane({ entries: this.activityEntries(), themeAccent: this.themeAccent, motionStyle: this.motionStyle,
+      onOpen: (entry: ActivityEntry) => this.openActivityPost(entry, 'activity-entry-' + entry.id),
+      onOpenLogin: () => { this.openWeb(); } })
   }
 
   @Builder
   Shell() {
     ReadingTabs({ activeIndex: this.selectedTab, wide: this.sideNavigation,
+      themeAccent: this.themeAccent, motionStyle: this.motionStyle,
       home: () => { this.Feed() }, search: () => { this.SearchRoot() },
       activity: () => { this.ActivityRoot() }, profile: () => { this.ProfileRoot() },
       onSelectTab: (index: number) => this.selectTab(index as ShellTab), onCompose: () => this.openComposer() })
@@ -2341,44 +2476,23 @@ struct Timeline {
   @Builder
   Feed() {
     Column() {
-      if (!this.toolbarInList()) {
-        this.Toolbar()
-      }
-      List({ scroller: this.timelineScroller }) {
-        if (this.toolbarInList()) {
-          ListItem() { this.Toolbar() }
-        }
-        ForEach(this.visibleFeed(), (post: MockPost) => {
-          ListItem() { this.PostCard(post, false) }
-        }, (post: MockPost) => post.local ? post.id + ':' + post.name + ':' + post.body : post.id)
-        if (this.followingOnly && this.visibleFeed().length === 0) {
-          ListItem() {
-            Column({ space: 8 }) {
-              Text('还没有关注内容').fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.timeline_text_primary'))
-              Text('在「为你」中关注示例帖子后，可以在这里查看。')
-                .fontSize(14).fontColor($r('app.color.timeline_text_secondary'))
-              Button('浏览为你').constraintSize({ minHeight: 48 }).onClick(() => this.selectFeed(false))
-            }.width('100%').constraintSize({ maxWidth: 600 }).padding(18).alignItems(HorizontalAlign.Start)
-              .backgroundColor($r('app.color.timeline_surface')).borderRadius(18)
-          }
-        }
-      }
-      .id('home-feed')
-      .lanes(this.readingLaneCount(), 12)
-      .alignListItem(ListItemAlign.Center)
-      .cachedCount(2)
-      .layoutWeight(1)
-      .width('100%')
-      .constraintSize({ maxWidth: MAX_LIST_WIDTH })
-      .padding({ left: FEED_INLINE_PADDING, right: FEED_INLINE_PADDING, bottom: 12 })
-      .scrollBar(BarState.Auto)
-      .onScrollIndex((start: number) => { this.firstVisibleIndex = start; })
-      .onDidScroll((_offset: number, state: ScrollState) => {
-        if (state !== ScrollState.Idle) {
-          this.rememberReadingPosition();
-        }
-      })
-      .onScrollStop(() => this.rememberReadingPosition())
+      this.Toolbar()
+      LiveHomeFeed({
+        followingOnly: this.followingOnly,
+        themeAccent: this.themeAccent,
+        motionStyle: this.motionStyle,
+        likedKeys: this.liveLikedKeys,
+        savedKeys: this.liveSavedKeys,
+        localPostCount: this.library.posts.length,
+        onOpenPost: (item: PublicPost) => this.openOfficialThreadDetail(item),
+        onOpenAuthor: (username: string) => this.openOfficialAuthor(username),
+        onToggleLike: (item: PublicPost) => this.toggleLiveLike(item),
+        onToggleSave: (item: PublicPost) => this.toggleLiveSave(item),
+        onShare: (item: PublicPost) => this.shareOfficialPost(item),
+        onOpenLogin: () => { this.openWeb(); },
+        onOpenCompose: () => this.openComposer(),
+        onOpenProfile: () => this.selectTab(ShellTab.Profile)
+      }).layoutWeight(1).width('100%').constraintSize({ maxWidth: MAX_LIST_WIDTH })
     }.width('100%').height('100%')
       .onAreaChange((_oldArea: Area, newArea: Area) => {
         this.updateFeedWidth(Number(newArea.width));
@@ -2391,6 +2505,13 @@ struct Timeline {
     }
     .width('100%').height('100%').mode(NavigationMode.Stack).hideTitleBar(true)
     .navDestination(this.DetailDestination)
+    .bindSheet($$this.appearanceSheetOpen, this.AppearanceQuickSheet(), {
+      detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+      showClose: true,
+      dragBar: true,
+      backgroundColor: $r('app.color.timeline_surface'),
+      onDisappear: () => { this.appearanceSheetOpen = false; }
+    })
     .onNavBarStateChange((shown: boolean) => {
       this.shellShown = shown;
       if (shown) { this.restoreDiscussionFocus(); }

@@ -93,5 +93,5 @@ test('saved maximum-length identity reaches the measured profile Text nodes unch
   const profileState = { identity: identity.decodeIdentity(JSON.stringify(normalized)) };
   assert.equal(evaluate(name.value, profileState), fixture.name);
   assert.equal(evaluate(bio.value, profileState), fixture.bio);
-  assert.equal(evaluate(bio.value, { identity: identity.emptyIdentity() }), '还没有简介，可在「编辑资料」添加');
+  assert.equal(evaluate(bio.value, { identity: identity.emptyIdentity() }), '添加个人简介，展示你的 Threads 风格');
 });

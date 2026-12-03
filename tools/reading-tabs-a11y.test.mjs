@@ -5,13 +5,13 @@ import test from 'node:test';
 const source = readFileSync(new URL('../app/entry/src/main/ets/components/ReadingTabs.ets', import.meta.url), 'utf8');
 
 // These checks protect the ArkUI source contract; Node does not render HdsTabs or run a screen reader.
-test('all four system tabs supply their native names and disable tab-switch animation', () => {
+test('all four system tabs supply their native names and follow motion preset duration', () => {
   assert.match(source, /BottomTabBarStyle\.of\(symbol,\s*label\)\.id\(id\)/);
   assert.deepEqual(
     [...source.matchAll(/\.tabBar\(tabItem\('([^']+)',\s*'([^']+)'/g)].map(([, id, label]) => [id, label]),
     [['nav-home', '首页'], ['nav-search', '搜索'], ['nav-activity', '动态'], ['nav-profile', '我的']],
   );
-  assert.match(source, /\.animationDuration\(0\)/);
+  assert.match(source, /\.animationDuration\(motionPresetOf\(this\.motionStyle\)\.durationMs\)/);
 });
 
 test('the narrow mini bar and wide rail reuse one named compose button with an inward keyboard focus ring', () => {

@@ -216,10 +216,12 @@ test('timeline color resources exist in both modes and readable pairings meet 4.
   }
 });
 
-test('the home toolbar renders a two-way native feed filter without settings or web shortcuts', () => {
+test('the home toolbar renders a two-way native feed filter with quick appearance and login actions', () => {
   const toolbar = builder(timelineSource, 'Toolbar');
-  assert.match(toolbar, /Text\(['"]本机预览['"]\)/);
-  assert.doesNotMatch(toolbar, /openSettings|openWeb|settingsVisible|router\./);
+  assert.match(toolbar, /Text\(['"]Threads['"]\)/);
+  assert.doesNotMatch(toolbar, /Text\(['"]本机预览['"]\)/);
+  assert.match(toolbar, /\.id\('home-appearance-btn'\)/);
+  assert.match(toolbar, /\.id\('home-login-btn'\)/);
   assert.match(builder(timelineSource, 'ProfileRoot'), /LibraryHub\(\{[\s\S]*onSettings:[^\n]*this\.openSettings\(\)/,
     'settings must remain accessible from the profile');
   assert.match(builder(profileSource, 'Profile'), /Button\('设置'[^\n]*\.id\('library-settings'\)[\s\S]*?\.onClick\([^\n]*this\.onSettings\(\)/);
@@ -289,9 +291,8 @@ test('Stage follows system font scale and timeline reflows when text grows', () 
   assert.match(ability, /this\.onConfigurationUpdate\(this\.context\.config\);\s+windowStage\.loadContent\('pages\/Timeline'\)/);
   assert.match(timeline, /@StorageProp\('timelineFontScale'\)/);
   const feed = builder(timeline, 'Feed');
-  assert.match(feed, /\.lanes\(this\.readingLaneCount\(\)/);
-  assert.match(feed, /if \(!this\.toolbarInList\(\)\)\s*\{\s*this\.Toolbar\(\)/);
-  assert.match(feed, /if \(this\.toolbarInList\(\)\)\s*\{\s*ListItem\(\)\s*\{\s*this\.Toolbar\(\)/);
+  assert.match(feed, /this\.Toolbar\(\)/);
+  assert.match(feed, /LiveHomeFeed\(\{/);
   assert.doesNotMatch(timeline, /Text\(post\.body\)[^\n]*(?:lineHeight|maxLines)/);
 });
 
@@ -677,7 +678,7 @@ test('post detail uses one stack entry and saves replies only to the local libra
     'detail renders the current local post rather than its navigation snapshot');
   assert.match(original, /this\.ThreadPartContent\(this\.makePart\(this\.currentPostBody\(post\), this\.currentPhotoKeys\(post\),\s*this\.currentVideo\(post\)\), 1,/,
     'the first thread segment reads current content and attachments too');
-  assert.match(builder(timelineSource, 'Feed'), /this\.PostCard\(post, false\)/);
+  assert.match(builder(timelineSource, 'Feed'), /LiveHomeFeed\(\{/);
 });
 
 test('composer and preview keep primary actions outside scrolling, with shared thread rows and guarded exit', () => {
@@ -1147,7 +1148,7 @@ test('post drafts persist explicitly and preview posts are added once without mo
   await threadReopened.savePostDraft(true);
   assert.ok(!discardedPhotos.includes(thirdPhoto) && !discardedVideos.includes(secondVideo.key),
     'clearing a thread draft cannot remove published continuation attachments');
-  assert.match(timelineSource, /ForEach\(this\.visibleFeed\(\),/);
+  assert.match(timelineSource, /LiveHomeFeed\(\{/);
 });
 
 test('Stage bundle names agree and signing remains disabled', () => {

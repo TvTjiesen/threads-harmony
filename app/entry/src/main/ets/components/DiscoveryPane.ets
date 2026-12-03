@@ -1,4 +1,7 @@
 import { ColorMetrics, LengthMetrics, SegmentButtonV2Items, TabSegmentButtonV2 } from '@kit.ArkUI';
+import { accentColorResource, onAccentColorResource, ThemeAccent } from '../model/AppearanceConfig';
+
+const OFFICIAL_DISCOVERY_HANDLES: string[] = ['threads', 'mosseri', 'zuck'];
 
 export interface DiscoveryAuthor {
   id: string;
@@ -19,6 +22,7 @@ export struct DiscoveryPane {
   @Prop authors: DiscoveryAuthor[] = [];
   @Prop topics: string[] = [];
   @Prop hasPosts: boolean = false;
+  @Prop themeAccent: ThemeAccent = 'ink';
   @BuilderParam posts: () => void;
   @BuilderParam status: () => void = EmptyDiscoveryStatus;
   onQuery: (value: string) => void = (_value: string): void => {};
@@ -26,6 +30,7 @@ export struct DiscoveryPane {
   onAuthor: (id: string) => void = (_id: string): void => {};
   onTopic: (topic: string) => void = (_topic: string): void => {};
   onPublicThreads: () => void = () => {};
+  onOpenOfficialAuthor: (username: string) => void = (_username: string): void => {};
   @StorageProp('timelineFontScale') private fontScale: number = 1;
 
   private readonly segments: SegmentButtonV2Items = new SegmentButtonV2Items([{ text: '帖子' }, { text: '作者' }]);
@@ -178,16 +183,51 @@ export struct DiscoveryPane {
       .backgroundColor($r('app.color.timeline_surface_muted'))
   }
 
+  private queryOfficialHandle(): string {
+    const cleaned = this.query.trim().replace(/^@/, '');
+    return /^[A-Za-z0-9_.]{2,30}$/.test(cleaned) ? cleaned : '';
+  }
+
+  @Builder
+  OfficialCreatorsStrip() {
+    Column({ space: 8 }) {
+      Text('热门 Threads 创作者').fontSize('17fp').fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.timeline_text_primary'))
+      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+        ForEach(OFFICIAL_DISCOVERY_HANDLES, (handle: string) => {
+          Button('@' + handle, { type: ButtonType.Capsule })
+            .id('discovery-official-' + handle).constraintSize({ minHeight: 48 })
+            .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+            .fontSize('14fp').fontWeight(FontWeight.Medium)
+            .fontColor(onAccentColorResource(this.themeAccent))
+            .backgroundColor(accentColorResource(this.themeAccent))
+            .onClick(() => { this.searchController.stopEditing(); this.onOpenOfficialAuthor(handle); })
+        }, (handle: string) => handle)
+      }.width('100%')
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
   @Builder
   SearchScope() {
     Column({ space: 8 }) {
+      if (this.queryOfficialHandle().length > 0) {
+        Button('直达 @' + this.queryOfficialHandle() + ' 的 Threads 主页')
+          .id('discovery-open-official-handle').width('100%').constraintSize({ minHeight: 48 })
+          .fontSize('15fp').fontWeight(FontWeight.Medium)
+          .fontColor(onAccentColorResource(this.themeAccent))
+          .backgroundColor(accentColorResource(this.themeAccent)).borderRadius(14)
+          .onClick(() => { this.searchController.stopEditing(); this.onOpenOfficialAuthor(this.queryOfficialHandle()); })
+      }
       TabSegmentButtonV2({ items: this.segments, selectedIndex: this.mode, itemMaxFontScale: 2,
         itemMinHeight: LengthMetrics.vp(48), $selectedIndex: (value: number) => this.selectMode(value) })
         .id('discovery-mode').width('100%').constraintSize({ maxWidth: this.fontScale >= 1.4 ? 640 : 280 })
-      Text(this.mode === 1 ? '按昵称或用户名搜索示例作者，不连接 Threads 账号。' :
-        '按关键词搜索本机与演示帖子，不含 Threads 站内结果。')
+      Text(this.mode === 1 ? '搜索创作者昵称或输入 @用户名 直达 Threads 主页' :
+        '搜索帖子、话题，或点按下方热门创作者浏览 Threads 实时内容')
         .width('100%').fontSize('13fp').fontColor($r('app.color.timeline_text_secondary'))
       this.status()
+      if (!this.hasQuery()) {
+        this.OfficialCreatorsStrip()
+      }
       if (!this.hasQuery() && this.mode === 0 && this.topics.length > 0) {
         this.TopicChooser()
       }
@@ -198,8 +238,8 @@ export struct DiscoveryPane {
   ResultsHeader() {
     Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, justifyContent: FlexAlign.SpaceBetween,
       space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } }) {
-      Text(this.mode === 1 ? (this.hasQuery() ? `${this.authors.length} 位匹配作者` : '示例作者') :
-        (this.hasQuery() ? '帖子搜索结果' : '浏览帖子'))
+      Text(this.mode === 1 ? (this.hasQuery() ? `${this.authors.length} 位匹配作者` : '推荐作者') :
+        (this.hasQuery() ? '帖子搜索结果' : '精选内容'))
         .fontSize('17fp').fontWeight(FontWeight.Bold).fontColor($r('app.color.timeline_text_primary'))
       if (this.hasQuery()) {
         Button('清除搜索').id('discovery-clear-results').buttonStyle(ButtonStyleMode.TEXTUAL)

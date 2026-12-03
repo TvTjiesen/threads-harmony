@@ -2,6 +2,7 @@ import { ColorMetrics, LengthMetrics, SegmentButtonV2Items, TabSegmentButtonV2 }
 import {
   emptyIdentity, IDENTITY_BIO_LIMIT, IDENTITY_NAME_LIMIT, identityLength, LocalIdentity, normalizeIdentity
 } from '../model/LocalIdentity';
+import { accentColorResource, MotionStyle, motionPresetOf, onAccentColorResource, ThemeAccent } from '../model/AppearanceConfig';
 
 const PROFILE_MAX_WIDTH = 640;
 
@@ -10,6 +11,11 @@ export struct LibraryHub {
   @Prop identity: LocalIdentity = emptyIdentity();
   @Prop mode: number = 0;
   @Prop mediaMode: number = 0;
+  @Prop themeAccent: ThemeAccent = 'ink';
+  @Prop motionStyle: MotionStyle = 'fluid';
+  @Prop postCount: number = 0;
+  @Prop savedCount: number = 0;
+  @Prop likedCount: number = 0;
   private readonly mediaFilters: SegmentButtonV2Items = new SegmentButtonV2Items([
     { text: '全部' }, { text: '图片' }, { text: '视频' }
   ]);
@@ -24,6 +30,7 @@ export struct LibraryHub {
   onCompose: () => void = (): void => {};
   onSettings: () => void = (): void => {};
   onWeb: () => void = (): void => {};
+  onOpenAppearance: () => void = (): void => {};
   onBrowse?: () => void;
   onRetryRead?: () => void;
   @StorageProp('timelineFontScale') private fontScale: number = 1;
@@ -67,50 +74,60 @@ export struct LibraryHub {
   @Builder
   Profile() {
     Column({ space: 10 }) {
-      Column({ space: 8 }) {
-        Text('我的').width('100%').fontSize('14fp').fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.timeline_text_secondary'))
+      Column({ space: 10 }) {
+        Row({ space: 8 }) {
+          Text('我的').layoutWeight(1).fontSize('15fp').fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.timeline_text_secondary'))
+          Button('外观', { type: ButtonType.Normal }).id('library-appearance').buttonStyle(ButtonStyleMode.TEXTUAL)
+            .constraintSize({ minWidth: 48, minHeight: 48 }).padding({ left: 8, right: 8 })
+            .fontSize('14fp').fontColor(accentColorResource(this.themeAccent)).onClick(() => this.onOpenAppearance())
+          Button('设置', { type: ButtonType.Normal }).id('library-settings').buttonStyle(ButtonStyleMode.TEXTUAL)
+            .constraintSize({ minWidth: 48, minHeight: 48 }).padding({ left: 8, right: 8 })
+            .fontSize('14fp').fontColor($r('app.color.timeline_text_body')).onClick(() => this.onSettings())
+        }.width('100%').alignItems(VerticalAlign.Center)
         Row({ space: 12 }) {
           Text(this.identity.name).id('library-identity-name').layoutWeight(1).fontSize('30fp')
             .fontWeight(FontWeight.Bold).fontColor($r('app.color.timeline_text_primary')).wordBreak(WordBreak.BREAK_WORD)
           if (this.fontScale < 1.4) {
             Stack() {
               SymbolGlyph($r('sys.symbol.person_fill')).fontSize('28vp')
-                .fontColor([$r('app.color.timeline_on_action')]).accessibilityLevel('no')
-            }.width(52).height(52).borderRadius(26).backgroundColor($r('app.color.timeline_action'))
+                .fontColor([onAccentColorResource(this.themeAccent)]).accessibilityLevel('no')
+            }.width(52).height(52).borderRadius(26).backgroundColor(accentColorResource(this.themeAccent))
+              .animation({ duration: motionPresetOf(this.motionStyle).durationMs, curve: Curve.EaseOut })
               .accessibilityLevel('no')
           }
         }.width('100%').alignItems(VerticalAlign.Top)
-        Text(this.identity.bio.length > 0 ? this.identity.bio : '还没有简介，可在「编辑资料」添加')
+        Text(this.identity.bio.length > 0 ? this.identity.bio : '添加个人简介，展示你的 Threads 风格')
           .id('library-identity-bio').width('100%').fontSize('16fp').wordBreak(WordBreak.BREAK_WORD)
           .fontColor(this.identity.bio.length > 0 ? $r('app.color.timeline_text_body') : $r('app.color.timeline_text_secondary'))
-        Text('只保存在这台设备，不会同步到 Threads 账号。').width('100%').fontSize('13fp')
-          .fontColor($r('app.color.timeline_text_secondary'))
-      }.width('100%').alignItems(HorizontalAlign.Start).padding(14).borderRadius(16)
+        Row({ space: 16 }) {
+          Text(`${this.postCount} 帖子`).fontSize('14fp').fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.timeline_text_primary'))
+          Text(`${this.savedCount} 收藏`).fontSize('14fp').fontColor($r('app.color.timeline_text_secondary'))
+          Text(`${this.likedCount} 点赞`).fontSize('14fp').fontColor($r('app.color.timeline_text_secondary'))
+        }.width('100%').padding({ top: 2 })
+      }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(18)
         .backgroundColor($r('app.color.timeline_surface'))
       Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
         Button('编辑资料', { type: ButtonType.Normal })
           .id('library-edit').width(this.fontScale >= 1.4 ? '100%' : '45%').flexGrow(1).constraintSize({ minHeight: 48 })
-          .padding({ left: 14, right: 14, top: 8, bottom: 8 }).borderRadius(10)
+          .padding({ left: 14, right: 14, top: 8, bottom: 8 }).borderRadius(12)
           .fontSize('15fp').fontWeight(FontWeight.Medium).fontColor($r('app.color.timeline_text_primary'))
-          .backgroundColor(Color.Transparent).border({ width: 1, color: $r('app.color.timeline_text_secondary') })
+          .backgroundColor(Color.Transparent).border({ width: 1, color: $r('app.color.timeline_border') })
           .enabled(!this.busy).onClick(() => this.onEdit())
-        Button('写帖草稿', { type: ButtonType.Normal })
+        Button('发新串文', { type: ButtonType.Normal })
           .id('library-compose').width(this.fontScale >= 1.4 ? '100%' : '45%').flexGrow(1).constraintSize({ minHeight: 48 })
-          .padding({ left: 14, right: 14, top: 8, bottom: 8 }).borderRadius(10)
-          .fontSize('15fp').fontWeight(FontWeight.Medium).fontColor($r('app.color.timeline_on_action'))
-          .backgroundColor($r('app.color.timeline_action')).enabled(!this.busy).onClick(() => this.onCompose())
+          .padding({ left: 14, right: 14, top: 8, bottom: 8 }).borderRadius(12)
+          .fontSize('15fp').fontWeight(FontWeight.Medium).fontColor(onAccentColorResource(this.themeAccent))
+          .backgroundColor(accentColorResource(this.themeAccent))
+          .animation({ duration: motionPresetOf(this.motionStyle).durationMs, curve: Curve.EaseOut })
+          .enabled(!this.busy).onClick(() => this.onCompose())
       }.width('100%').margin({ top: 4 })
-      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } }) {
-        Button('设置', { type: ButtonType.Normal }).id('library-settings').buttonStyle(ButtonStyleMode.TEXTUAL)
-          .constraintSize({ minWidth: 48, minHeight: 48 }).padding({ left: 8, right: 8, top: 8, bottom: 8 })
-          .fontSize('14fp').fontColor($r('app.color.timeline_text_body')).onClick(() => this.onSettings())
-        Button({ type: ButtonType.Normal }) {
-          Text('打开 Threads 网页').fontSize('14fp').wordBreak(WordBreak.BREAK_WORD)
-            .fontColor($r('app.color.timeline_text_body')).accessibilityLevel('no')
-        }.id('library-web').buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minWidth: 48, minHeight: 48, maxWidth: '100%' })
-          .padding(8).accessibilityText('打开 Threads 网页').onClick(() => this.onWeb())
-      }.width('100%')
+      Button({ type: ButtonType.Normal }) {
+        Text('连接 / 打开 Threads 官方网页').fontSize('14fp').wordBreak(WordBreak.BREAK_WORD)
+          .fontColor(accentColorResource(this.themeAccent)).accessibilityLevel('no')
+      }.id('library-web').buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minWidth: 48, minHeight: 48, maxWidth: '100%' })
+        .padding(8).accessibilityText('打开 Threads 网页').onClick(() => this.onWeb())
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
@@ -124,7 +141,7 @@ export struct LibraryHub {
           .fontColor(this.mode === value ? $r('app.color.timeline_text_primary') : $r('app.color.timeline_text_secondary'))
           .accessibilityLevel('no')
         Divider().strokeWidth(2)
-          .color(this.mode === value ? $r('app.color.timeline_action') : $r('app.color.timeline_border'))
+          .color(this.mode === value ? accentColorResource(this.themeAccent) : $r('app.color.timeline_border'))
       }.width('100%')
     }.id(`library-mode-${value}`).width(this.fontScale >= 1.4 ? '50%' : '25%')
       .constraintSize({ minWidth: 48, minHeight: 48 }).padding(0).borderRadius(8)

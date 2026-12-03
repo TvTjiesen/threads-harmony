@@ -16,6 +16,14 @@
     { "name": "timeline_shadow", "value": "#20000000" },
     { "name": "timeline_header_overlay", "value": "#EE141413" },
     { "name": "timeline_like", "value": "#FF8CA5" },
-    { "name": "timeline_on_avatar", "value": "#FFFFFF" }
+    { "name": "timeline_on_avatar", "value": "#FFFFFF" },
+    { "name": "theme_accent_ink", "value": "#EAE5DC" },
+    { "name": "theme_on_accent_ink", "value": "#242320" },
+    { "name": "theme_accent_teal", "value": "#6AD0C4" },
+    { "name": "theme_on_accent_teal", "value": "#122321" },
+    { "name": "theme_accent_crimson", "value": "#FF8CA5" },
+    { "name": "theme_on_accent_crimson", "value": "#291318" },
+    { "name": "theme_accent_slate", "value": "#8CC4F2" },
+    { "name": "theme_on_accent_slate", "value": "#12202E" }
   ]
 }

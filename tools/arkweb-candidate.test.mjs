@@ -14,6 +14,8 @@ const librarySource = readFileSync(new URL('../app/entry/src/main/ets/model/Loca
 const libraryModel = await import(`data:text/javascript,${encodeURIComponent(stripTypeScriptTypes(librarySource))}`);
 const identitySource = readFileSync(new URL('../app/entry/src/main/ets/model/LocalIdentity.ets', import.meta.url), 'utf8');
 const identityModel = await import(`data:text/javascript,${encodeURIComponent(stripTypeScriptTypes(identitySource))}`);
+const appearanceSource = readFileSync(new URL('../app/entry/src/main/ets/model/AppearanceConfig.ets', import.meta.url), 'utf8');
+const appearanceModel = await import(`data:text/javascript,${encodeURIComponent(stripTypeScriptTypes(appearanceSource))}`);
 
 function timelineMethods(start, end) {
   const first = timelineSource.indexOf(start);
@@ -106,14 +108,13 @@ test('like counters and per-post animation triggers follow interaction state', a
     async saveLibrary(value) { this.library = value; this.likedIds = value.likedIds; return true; }
     ${nextSelection}
     ${methods}
-  }; Timeline`), { ...libraryModel });
+  }; Timeline`), { ...libraryModel, ...appearanceModel });
   const page = new Timeline();
   page.timelinePosts = [{ id: 'p1' }, { id: 'p2' }];
   page.animationTriggers = [-1, -1];
   page.likedIds = [];
-  page.reduceMotion = false;
-  page.motionPreferenceReady = true;
-  page.systemReducesMotion = false;
+  page.motionStyle = 'fluid';
+  page.appearanceReady = true;
   assert.equal(page.animationTriggerFor('p1'), -1);
   await page.toggleLike('p1');
   assert.deepEqual(Array.from(page.likedIds), ['p1']);
@@ -126,13 +127,14 @@ test('like counters and per-post animation triggers follow interaction state', a
   await page.toggleLike('p2');
   assert.deepEqual(Array.from(page.likedIds), ['p2']);
   assert.deepEqual(Array.from(page.animationTriggers), [-1, 0]);
-  page.setReduceMotion(true);
+  page.motionStyle = 'crisp';
+  page.resetMotionFeedback();
   assert.deepEqual(Array.from(page.animationTriggers), [-1, -1]);
   await page.toggleLike('p1');
   assert.deepEqual(Array.from(page.likedIds), ['p2', 'p1']);
   assert.deepEqual(Array.from(page.animationTriggers), [-1, -1]);
   assert.equal(page.animationTriggerFor('unknown'), -1);
-  page.setReduceMotion(false);
+  page.motionStyle = 'fluid';
   assert.deepEqual(Array.from(page.animationTriggers), [-1, -1], 'restoring motion must not replay old feedback');
   await page.toggleLike('unknown');
   assert.deepEqual(Array.from(page.likedIds), ['p2', 'p1']);
@@ -150,108 +152,40 @@ test('like counters and per-post animation triggers follow interaction state', a
   assert.doesNotMatch(timelineSource, /animatedPostId|@State private notice: string/);
 });
 
-test('motion preference is loaded before animation, serialized to disk and independent of the system override', async () => {
-  const methods = timelineMethods('  private watchingSystemMotion', '  private async toggleFollow(');
-  let finishMotionRead;
-  const motionRead = new Promise((resolve) => { finishMotionRead = resolve; });
-  let disk = false;
-  let pending = false;
-  let failSave = false;
-  let writes = 0;
-  let subscribed;
-  const accessibility = {
-    isAnimationReduceEnabledSync: () => false,
-    onAnimationReduceStateChange: (callback) => { subscribed = callback; },
-    offAnimationReduceStateChange: (callback) => { assert.equal(callback, subscribed); subscribed = undefined; }
-  };
-  const preferences = {
-    getPreferences: async (context, options) => {
-      assert.equal(context, 'host');
-      assert.equal(options.name, 'timeline_display');
-      return {
-        get: async (key, fallback) => {
-          assert.equal(key, 'reduce_motion');
-          assert.equal(fallback, false);
-          await motionRead;
-          return disk;
-        },
-        put: async (key, value) => { assert.equal(key, 'reduce_motion'); pending = value; writes++; },
-        flush: async () => { if (failSave) throw new Error('storage unavailable'); disk = pending; }
-      };
-    }
-  };
-  const Timeline = vm.runInNewContext(stripTypeScriptTypes(`class Timeline {
-    reduceMotion = false; systemReducesMotion = false; motionPreferenceReady = false; motionPreferenceSaving = false;
-    motionPreferenceWarning = ''; likedIds = []; followedIds = []; savedIds = [];
-    animationTriggers = [-1]; timelinePosts = POSTS; library = emptyLibrary();
-    getUIContext() { return { getHostContext: () => 'host' }; }
-    async loadLibrary() {}
-    async loadIdentity() {}
-    async saveLibrary(value) { this.library = value; this.likedIds = value.likedIds; return true; }
-    ${nextSelection}
-    ${methods}
-  }; Timeline`), { POSTS: [{ id: 'p1' }], DISPLAY_PREFERENCES: 'timeline_display', REDUCE_MOTION_KEY: 'reduce_motion',
-    preferences, accessibility, ...libraryModel });
-
-  const page = new Timeline();
-  page.aboutToAppear();
-  await page.toggleLike('p1');
-  assert.deepEqual(Array.from(page.likedIds), ['p1']);
-  assert.equal(page.animationTriggerFor('p1'), -1, 'no bounce while preference is loading');
-  finishMotionRead();
-  await new Promise(setImmediate);
-  assert.equal(page.allowsMotionFeedback(), true);
-  const save = page.updateMotionPreference(true);
-  assert.equal(page.allowsMotionFeedback(), false, 'suppress immediately, not after I/O');
-  await page.updateMotionPreference(false);
-  await save;
-  assert.equal(disk, true);
-  assert.equal(writes, 1, 'no competing writes');
-  page.aboutToDisappear();
-  assert.equal(subscribed, undefined);
-
-  const restart = new Timeline();
-  restart.aboutToAppear();
-  await new Promise(setImmediate);
-  assert.equal(restart.reduceMotion, true);
-  await restart.toggleLike('p1');
-  assert.equal(restart.animationTriggerFor('p1'), -1);
-  assert.deepEqual(Array.from(restart.likedIds), ['p1']);
-  subscribed(true);
-  await restart.updateMotionPreference(false);
-  assert.equal(disk, false);
-  await restart.toggleLike('p1');
-  await restart.toggleLike('p1');
-  assert.equal(restart.animationTriggerFor('p1'), -1, 'system reduction overrides the local switch');
-  subscribed(false);
-  assert.equal(restart.animationTriggerFor('p1'), -1, 'no replay when the system setting is restored');
-  await restart.toggleLike('p1');
-  await restart.toggleLike('p1');
-  assert.equal(restart.animationTriggerFor('p1'), 0);
-
-  failSave = true;
-  await restart.updateMotionPreference(true);
-  assert.equal(restart.allowsMotionFeedback(), false);
-  assert.equal(restart.motionPreferenceSaving, false);
-  assert.match(restart.motionPreferenceWarning, /未能保存/);
-  assert.equal(disk, false);
-  restart.aboutToDisappear();
-  assert.match(timelineSource, /if \(this\.allowsMotionFeedback\(\)\) \{\s+SymbolGlyph[\s\S]*?\.symbolEffect\([\s\S]*?\} else \{\s+SymbolGlyph[^}]*\}/);
-});
-
-test('the settings destination wires its switch to persisted preferences and still offers Back and web access', () => {
+test('the settings destination wires appearance preferences and still offers Back and web access', () => {
   const destination = builder(timelineSource, 'DetailDestination');
   assert.match(destination, /name === POST_SETTINGS[\s\S]*?NavDestination\(\)\s*\{\s*SettingsPane\(\{/);
-  for (const prop of ['reduceMotion', 'systemReducesMotion', 'motionPreferenceReady', 'motionPreferenceSaving', 'motionPreferenceWarning']) {
+  for (const prop of ['themeMode', 'themeAccent', 'motionStyle', 'appearanceReady', 'appearanceSaving', 'appearanceWarning']) {
     assert.ok(destination.includes(`${prop}: this.${prop}`), `settings must observe ${prop}`);
   }
-  assert.match(destination, /onMotionChange:[^\n]*this\.updateMotionPreference\(enabled\)/);
+  assert.match(destination, /onThemeModeChange:[^\n]*this\.saveAppearancePreferences\(mode, this\.themeAccent, this\.motionStyle\)/);
+  assert.match(destination, /onThemeAccentChange:[^\n]*this\.saveAppearancePreferences\(this\.themeMode, accent, this\.motionStyle\)/);
+  assert.match(destination, /onMotionStyleChange:[^\n]*this\.saveAppearancePreferences\(this\.themeMode, this\.themeAccent, style\)/);
   assert.match(destination, /onClose:[^\n]*this\.closePost\(\)/);
   assert.match(destination, /onWeb:[^\n]*this\.openWeb\(\)/);
-  assert.match(settingsSource, /Toggle\(\{ type: ToggleType\.Switch, isOn: this\.reduceMotion \}\)[\s\S]*?\.enabled\(this\.motionPreferenceReady && !this\.motionPreferenceSaving\)[\s\S]*?\.onChange\([^\n]*this\.onMotionChange\(enabled\)/);
   assert.match(settingsSource, /\.onClick\([^\n]*this\.onClose\(\)/);
   assert.match(settingsSource, /\.onClick\([^\n]*this\.onWeb\(\)/);
-  assert.doesNotMatch(timelineSource, /Toggle\(\{[^}]*isOn:\s*this\.reduceMotion/, 'do not maintain a second preference UI');
+  assert.doesNotMatch(settingsSource + timelineSource, /settings-reduce-motion-toggle|减少动效|reduceMotion|systemReducesMotion/);
+  assert.match(settingsSource, /id\('settings-theme-mode-' \+ option\.id\)/);
+  assert.deepEqual(appearanceModel.THEME_MODE_OPTIONS.map(option => 'settings-theme-mode-' + option.id), [
+    'settings-theme-mode-system', 'settings-theme-mode-light', 'settings-theme-mode-dark'
+  ]);
+  assert.match(settingsSource, /id\('settings-theme-accent-' \+ option\.id\)/);
+  assert.deepEqual(appearanceModel.ACCENT_PALETTES.map(option => 'settings-theme-accent-' + option.id), [
+    'settings-theme-accent-ink', 'settings-theme-accent-teal', 'settings-theme-accent-crimson', 'settings-theme-accent-slate'
+  ]);
+  assert.match(settingsSource, /id\('settings-motion-' \+ option\.id\)/);
+  assert.deepEqual(appearanceModel.MOTION_PRESETS.map(option => 'settings-motion-' + option.id), [
+    'settings-motion-fluid', 'settings-motion-gentle', 'settings-motion-crisp'
+  ]);
+  for (const name of ['ThemeModeChoice', 'ThemeAccentChoice', 'MotionStyleChoice']) {
+    assert.match(builder(settingsSource, name), /constraintSize\(\{ minHeight: 48, maxWidth: '100%' \}\)/,
+      `${name} must expose a 48 vp minimum hit target`);
+  }
+  assert.match(settingsSource, /settings-theme-accent-desc/);
+  assert.match(settingsSource, /settings-motion-desc/);
+  assert.match(timelineSource, /private allowsPageTransition\(\): boolean/);
+  assert.match(timelineSource, /detailPaths\.pushPath\([\s\S]*?this\.allowsPageTransition\(\)/);
 });
 
 test('timeline color resources exist in both modes and readable pairings meet 4.5:1', () => {
@@ -562,6 +496,7 @@ test('shell tabs and local activity preserve origin and never create duplicate r
     readingAnchor = { postId:'p1',clipped:15 }; homeTabAnchor = {postId:'',clipped:0};
     followingTabAnchor = {postId:'',clipped:0}; followingOnly = false;
     allowsMotionFeedback() { return this.motion; }
+    allowsPageTransition() { return this.motion; }
     getUIContext() { return { postFrameCallback() {} }; }
     openPost(post, focusId) { this.opened.push([post.id, focusId]); }
     ${lifecycle}
@@ -627,6 +562,7 @@ test('post detail uses one stack entry and saves replies only to the local libra
     motion = false; anchorCaptures = 0; timelinePosts = POSTS; animationTriggers = [-1, -1];
     library = emptyLibrary(); libraryReady = false; libraryBusy = false; libraryLoading = false; identity = emptyIdentity();
     allowsMotionFeedback() { return this.motion; }
+    allowsPageTransition() { return this.motion; }
     rememberReadingPosition() { this.anchorCaptures++; }
     onPageShow() { this.timelineVisible = this.detailPaths.size() === 0; }
     getUIContext() { return { getHostContext: () => 'host' }; }
@@ -800,6 +736,7 @@ test('post drafts persist explicitly and preview posts are added once without mo
       ${timelineMethods('  onPageShow(', '  onPageHide(')}
       scheduleReadingRestore() {}
       allowsMotionFeedback() { return false; }
+      allowsPageTransition() { return false; }
       inform() {}
       ${methods}
     }

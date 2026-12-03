@@ -8,6 +8,7 @@ const readSource = (relative) => readFileSync(new URL(`../app/entry/src/main/ets
 const loadModel = (name) => import(`data:text/javascript,${encodeURIComponent(stripTypeScriptTypes(readSource(`model/${name}`)))}`);
 const library = await loadModel('LocalLibrary');
 const identity = await loadModel('LocalIdentity');
+const appearance = await loadModel('AppearanceConfig');
 const source = readSource('pages/Timeline');
 const paneSource = readSource('components/ConversationPane');
 
@@ -31,7 +32,9 @@ const platform = { FrameCallback: class {}, Scroller: class {}, TextAreaControll
   ScrollAlign: { START: 'start' } };
 const { Timeline, ShellTab } = vm.runInNewContext(stripTypeScriptTypes(`${stateClass(source)}\n({ Timeline, ShellTab });`,
   { mode: 'transform' }), {
-  ...library, ...identity, ...platform, NavPathStack, SegmentButtonV2Items: class {}, LengthMetrics: { vp: n => n }
+  ...library, ...identity, ...appearance, ...platform, NavPathStack, SegmentButtonV2Items: class {},
+  LengthMetrics: { vp: n => n },
+  ConfigurationConstant: { ColorMode: { COLOR_MODE_LIGHT: 1, COLOR_MODE_DARK: 2, COLOR_MODE_NOT_SET: 0 } }
 });
 const Pane = vm.runInNewContext(stripTypeScriptTypes(`${stateClass(paneSource)}\nConversationPane;`), {
   ...platform, KeyboardAvoidMode: { RESIZE: 'resize' }
@@ -627,10 +630,10 @@ test('feed lanes use actual width minus gutters and preserve the anchor across c
   assert.equal(page.restorePending, false);
 });
 
-test('reply navigation keeps originating filters, reading anchor and motion policy without jumping to Home', () => {
-  for (const [tab, localReduce, systemReduce, animate] of [
-    [ShellTab.Home, false, false, true], [ShellTab.Search, true, false, false],
-    [ShellTab.Profile, false, true, false], [ShellTab.Activity, true, true, false]
+test('reply navigation keeps originating filters, reading anchor and selected motion preset', () => {
+  for (const [tab, style, bounce] of [
+    [ShellTab.Home, 'fluid', true], [ShellTab.Search, 'gentle', true],
+    [ShellTab.Profile, 'crisp', false], [ShellTab.Activity, 'crisp', false]
   ]) {
     const { page, post, other, second, stack, frames, scrolls } = session();
     page.followedIds = [post.id, other.id];
@@ -641,16 +644,17 @@ test('reply navigation keeps originating filters, reading anchor and motion poli
     page.libraryMode = 1;
     page.rememberReadingPosition();
     page.selectTab(tab);
-    page.motionPreferenceReady = true;
-    page.setReduceMotion(localReduce);
-    page.systemReducesMotion = systemReduce;
+    page.appearanceReady = true;
+    page.motionStyle = style;
+    assert.equal(page.allowsMotionFeedback(), bounce);
+    assert.equal(page.allowsPageTransition(), true);
     scrolls.length = 0;
     page.openPost(post, second.id);
     assert.equal(stack.size(), 1);
     assert.equal(page.onBackPress(), false, 'the top destination owns Back');
     page.selectTab(ShellTab.Home);
     page.requestDetailBack();
-    assert.deepEqual(stack.animations, [animate, animate]);
+    assert.deepEqual(stack.animations, [true, true]);
     assert.equal(page.selectedTab, tab);
     assert.equal(page.followingOnly, true);
     assert.equal(page.searchQuery, '未清除的搜索');

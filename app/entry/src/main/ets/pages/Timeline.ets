@@ -1,5 +1,4 @@
-import { accessibility } from '@kit.AccessibilityKit';
-import { common } from '@kit.AbilityKit';
+import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { FrameCallback, KeyboardAvoidMode, LengthMetrics, router, SegmentButtonV2Items, TabSegmentButtonV2 } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
@@ -26,6 +25,9 @@ import { SettingsPane } from '../components/SettingsPane';
 import { ThreadsPublicPane } from '../components/ThreadsPublicPane';
 import { FederatedDetail } from '../components/FederatedDetail';
 import { PublicPost } from '../model/ThreadsReader';
+import { accentColorResource, MotionStyle, motionPresetOf, normalizeMotionStyle, normalizeThemeAccent,
+  normalizeThemeMode, onAccentColorResource, ThemeAccent, ThemeMode, THEME_MODE_KEY, THEME_ACCENT_KEY,
+  MOTION_STYLE_KEY } from '../model/AppearanceConfig';
 
 const LARGE_TEXT_SCALE = 1.4;
 const WIDE_VIEWPORT = 680;
@@ -101,7 +103,6 @@ class LayoutFrame extends FrameCallback {
   }
 }
 const DISPLAY_PREFERENCES = 'timeline_display';
-const REDUCE_MOTION_KEY = 'reduce_motion';
 
 interface MockPost {
   id: string;
@@ -168,11 +169,13 @@ struct Timeline {
   @State private contentWidth: number = 0;
   @StorageProp('timelineFontScale') @Watch('onReadingLayoutChange') private fontScale: number = 1;
   @State private animationTriggers: number[] = POSTS.map((_post: MockPost) => -1);
-  @State private reduceMotion: boolean = false;
-  @State private systemReducesMotion: boolean = false;
-  @State private motionPreferenceReady: boolean = false;
-  @State private motionPreferenceSaving: boolean = false;
-  @State private motionPreferenceWarning: string = '';
+  @StorageProp('timelineColorMode') private systemColorMode: number = ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT;
+  @State private themeMode: ThemeMode = 'system';
+  @State private themeAccent: ThemeAccent = 'ink';
+  @State private motionStyle: MotionStyle = 'fluid';
+  @State private appearanceReady: boolean = false;
+  @State private appearanceSaving: boolean = false;
+  @State private appearanceWarning: string = '';
   private readonly feedSegments: SegmentButtonV2Items = new SegmentButtonV2Items([{ text: '为你' }, { text: '关注中' }]);
   @State private localReplies: DemoReply[] = [];
   @State private replyDraft: string = '';
@@ -231,36 +234,10 @@ struct Timeline {
   private authorShown: boolean = false;
   private discussionReturn: DiscussionOrigin | undefined = undefined;
   private discussionReturnScheduled: DiscussionOrigin | undefined = undefined;
-  private watchingSystemMotion: boolean = false;
-  private readonly systemMotionListener = (enabled: boolean): void => {
-    this.systemReducesMotion = enabled;
-    if (enabled) {
-      this.resetMotionFeedback();
-    }
-  };
-
   aboutToAppear(): void {
-    try {
-      this.systemMotionListener(accessibility.isAnimationReduceEnabledSync());
-      accessibility.onAnimationReduceStateChange(this.systemMotionListener);
-      this.watchingSystemMotion = true;
-    } catch (_error) {
-      // The local preference still works if this device cannot report system motion settings.
-    }
-    this.loadMotionPreference();
+    this.loadAppearancePreferences();
     this.loadLibrary();
     this.loadIdentity();
-  }
-
-  aboutToDisappear(): void {
-    if (this.watchingSystemMotion) {
-      this.watchingSystemMotion = false;
-      try {
-        accessibility.offAnimationReduceStateChange(this.systemMotionListener);
-      } catch (_error) {
-        // Keep the rest of the page teardown independent of the system service.
-      }
-    }
   }
 
   onPageShow(): void {
@@ -381,6 +358,31 @@ struct Timeline {
     }
   }
 
+  private isDarkTheme(): boolean {
+    if (this.themeMode === 'dark') { return true; }
+    if (this.themeMode === 'light') { return false; }
+    return this.systemColorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+  }
+
+  private activeAccentColor(): Resource {
+    return accentColorResource(this.themeAccent);
+  }
+
+  private activeOnAccentColor(): Resource {
+    return onAccentColorResource(this.themeAccent);
+  }
+
+  private applyColorMode(mode: ThemeMode): void {
+    try {
+      const colorMode = mode === 'system' ? ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET :
+        mode === 'dark' ? ConfigurationConstant.ColorMode.COLOR_MODE_DARK :
+          ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT;
+      this.getUIContext().getHostContext()?.getApplicationContext().setColorMode(colorMode);
+    } catch (_error) {
+      // Keep the selected appearance available even when a test host lacks application color mode support.
+    }
+  }
+
   private async displayPreferences(): Promise<preferences.Preferences> {
     const context = this.getUIContext().getHostContext();
     if (context === undefined) {
@@ -389,32 +391,42 @@ struct Timeline {
     return preferences.getPreferences(context, { name: DISPLAY_PREFERENCES });
   }
 
-  private async loadMotionPreference(): Promise<void> {
+  private async loadAppearancePreferences(): Promise<void> {
     try {
       const store = await this.displayPreferences();
-      this.setReduceMotion(await store.get(REDUCE_MOTION_KEY, false) === true);
+      this.themeMode = normalizeThemeMode(await store.get(THEME_MODE_KEY, 'system'));
+      this.themeAccent = normalizeThemeAccent(await store.get(THEME_ACCENT_KEY, 'ink'));
+      this.motionStyle = normalizeMotionStyle(await store.get(MOTION_STYLE_KEY, 'fluid'));
+      this.applyColorMode(this.themeMode);
     } catch (_error) {
-      this.motionPreferenceWarning = '无法读取已保存的偏好。';
+      this.appearanceWarning = '无法读取已保存的偏好。';
     } finally {
-      this.motionPreferenceReady = true;
+      this.appearanceReady = true;
     }
   }
 
-  private async updateMotionPreference(enabled: boolean): Promise<void> {
-    if (!this.motionPreferenceReady || this.motionPreferenceSaving || this.reduceMotion === enabled) {
+  private async saveAppearancePreferences(mode: ThemeMode, accent: ThemeAccent, style: MotionStyle): Promise<void> {
+    if (!this.appearanceReady || this.appearanceSaving ||
+      (this.themeMode === mode && this.themeAccent === accent && this.motionStyle === style)) {
       return;
     }
-    this.setReduceMotion(enabled);
-    this.motionPreferenceSaving = true;
-    this.motionPreferenceWarning = '';
+    this.themeMode = mode;
+    this.themeAccent = accent;
+    this.motionStyle = style;
+    this.applyColorMode(mode);
+    if (!motionPresetOf(style).bounceEnabled) { this.resetMotionFeedback(); }
+    this.appearanceSaving = true;
+    this.appearanceWarning = '';
     try {
       const store = await this.displayPreferences();
-      await store.put(REDUCE_MOTION_KEY, enabled);
+      await store.put(THEME_MODE_KEY, mode);
+      await store.put(THEME_ACCENT_KEY, accent);
+      await store.put(MOTION_STYLE_KEY, style);
       await store.flush();
     } catch (_error) {
-      this.motionPreferenceWarning = '偏好未能保存，本次仍然生效。';
+      this.appearanceWarning = '偏好未能保存，本次仍然生效。';
     } finally {
-      this.motionPreferenceSaving = false;
+      this.appearanceSaving = false;
     }
   }
 
@@ -427,7 +439,11 @@ struct Timeline {
   }
 
   private allowsMotionFeedback(): boolean {
-    return this.motionPreferenceReady && !this.reduceMotion && !this.systemReducesMotion;
+    return this.appearanceReady && motionPresetOf(this.motionStyle).bounceEnabled;
+  }
+
+  private allowsPageTransition(): boolean {
+    return this.appearanceReady && motionPresetOf(this.motionStyle).pageAnimated;
   }
 
   private animationTriggerFor(id: string): number {
@@ -437,13 +453,6 @@ struct Timeline {
 
   private resetMotionFeedback(): void {
     this.animationTriggers = this.timelinePosts.map((_post: MockPost) => -1);
-  }
-
-  private setReduceMotion(enabled: boolean): void {
-    this.reduceMotion = enabled;
-    if (enabled) {
-      this.resetMotionFeedback();
-    }
   }
 
   private async openWeb(): Promise<void> {
@@ -545,7 +554,7 @@ struct Timeline {
       this.discussionReturn = origin.id ? origin : undefined;
       this.onPageShow();
       this.restoreDiscussionFocus();
-    } }, this.allowsMotionFeedback());
+    } }, this.allowsPageTransition());
   }
 
   private closePost(): void {
@@ -554,7 +563,7 @@ struct Timeline {
         this.confirmingDelete = false;
       }
     } else if (this.detailPaths.size() > 0) {
-      this.detailPaths.pop({ closed: true }, this.allowsMotionFeedback());
+      this.detailPaths.pop({ closed: true }, this.allowsPageTransition());
     }
   }
 
@@ -783,7 +792,7 @@ struct Timeline {
     }
     this.rememberReadingPosition();
     this.timelineVisible = false;
-    this.detailPaths.pushPath({ name: POST_SETTINGS, onPop: () => this.onPageShow() }, this.allowsMotionFeedback());
+    this.detailPaths.pushPath({ name: POST_SETTINGS, onPop: () => this.onPageShow() }, this.allowsPageTransition());
   }
 
   private visibleFeed(): MockPost[] {
@@ -862,7 +871,7 @@ struct Timeline {
     if (this.detailPaths.size() > 0 || this.selectedTab !== ShellTab.Search) { return; }
     this.rememberReadingPosition();
     this.timelineVisible = false;
-    this.detailPaths.pushPath({ name: PUBLIC_THREADS, onPop: () => this.onPageShow() }, this.allowsMotionFeedback());
+    this.detailPaths.pushPath({ name: PUBLIC_THREADS, onPop: () => this.onPageShow() }, this.allowsPageTransition());
   }
 
   private openFederatedPost(post: PublicPost, relay: boolean, source: string): void {
@@ -871,7 +880,7 @@ struct Timeline {
     this.publicDetailPost = post;
     this.publicDetailRelay = relay;
     this.publicDetailSource = source;
-    this.detailPaths.pushPath({ name: PUBLIC_THREAD_DETAIL }, this.allowsMotionFeedback());
+    this.detailPaths.pushPath({ name: PUBLIC_THREAD_DETAIL }, this.allowsPageTransition());
   }
 
   private openAuthor(id: string): void {
@@ -880,7 +889,7 @@ struct Timeline {
     this.rememberReadingPosition();
     this.timelineVisible = false;
     this.detailPaths.pushPath({ name: AUTHOR_PROFILE, param: post, onPop: () => this.onPageShow() },
-      this.allowsMotionFeedback());
+      this.allowsPageTransition());
   }
 
   private async loadIdentity(): Promise<void> {
@@ -915,7 +924,7 @@ struct Timeline {
     this.identityBio = this.identity.bio;
     this.identityConfirmLeave = false;
     this.identityMessage = '';
-    this.detailPaths.pushPath({ name: IDENTITY_EDITOR, onPop: () => this.onPageShow() }, this.allowsMotionFeedback());
+    this.detailPaths.pushPath({ name: IDENTITY_EDITOR, onPop: () => this.onPageShow() }, this.allowsPageTransition());
   }
 
   private requestIdentityBack(): void {
@@ -998,7 +1007,7 @@ struct Timeline {
       this.viewerPhotoKeys = [];
       this.viewerPhotoIndex = 0;
       this.onPageShow();
-    } }, this.allowsMotionFeedback());
+    } }, this.allowsPageTransition());
   }
 
   private currentVideo(post: MockPost): PostVideoAttachment | undefined {
@@ -1025,7 +1034,7 @@ struct Timeline {
       this.videoDestinationVisible = false;
       this.playerVideo = undefined;
       this.onPageShow();
-    } }, this.allowsMotionFeedback());
+    } }, this.allowsPageTransition());
   }
 
   private closeVideo(): void {
@@ -1093,7 +1102,7 @@ struct Timeline {
     this.editBody = stored.body;
     this.editMessage = '';
     this.editConfirmLeave = false;
-    this.detailPaths.pushPath({ name: POST_EDITOR, onPop: () => this.onPageShow() }, this.allowsMotionFeedback());
+    this.detailPaths.pushPath({ name: POST_EDITOR, onPop: () => this.onPageShow() }, this.allowsPageTransition());
   }
 
   private requestPostEditorBack(): void {
@@ -1314,7 +1323,7 @@ struct Timeline {
       this.closePostPreview();
       this.releaseParts(abandoned);
       this.onPageShow();
-    } }, this.allowsMotionFeedback());
+    } }, this.allowsPageTransition());
     if (!this.postDraftReady) {
       this.loadPostDraft();
     }
@@ -1550,7 +1559,7 @@ struct Timeline {
   }
 
   private leaveComposer(): void {
-    this.detailPaths.pop({ closed: true }, this.allowsMotionFeedback());
+    this.detailPaths.pop({ closed: true }, this.allowsPageTransition());
   }
 
   private requestComposerExit(): void {
@@ -1618,7 +1627,13 @@ struct Timeline {
     Button(this.followedIds.includes(post.id) ? '已关注' : '关注')
       .id('follow-' + post.id).buttonStyle(ButtonStyleMode.TEXTUAL)
       .constraintSize({ minWidth: 48, minHeight: 48 }).padding({ left: 6, right: 6 })
-      .fontSize(13).fontColor($r('app.color.timeline_text_secondary'))
+      .fontSize(13).fontColor(this.followedIds.includes(post.id) ? this.activeOnAccentColor() :
+        $r('app.color.timeline_text_secondary'))
+      .backgroundColor(this.followedIds.includes(post.id) ? this.activeAccentColor() : Color.Transparent)
+      .animation({
+        duration: this.appearanceReady ? motionPresetOf(this.motionStyle).durationMs : 0,
+        curve: Curve.EaseOut
+      })
       .accessibilitySelected(this.followedIds.includes(post.id))
       .enabled(this.libraryReady && !this.libraryBusy).onClick(() => { this.toggleFollow(post.id); })
   }
@@ -1966,7 +1981,11 @@ struct Timeline {
       Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } }) {
         Button('继续编辑').id('composer-keep').constraintSize({ minHeight: 48, maxWidth: '100%' })
           .width(this.stackedComposerActions() ? '100%' : 'auto').padding({ left: 14, right: 14 })
-          .backgroundColor($r('app.color.timeline_action')).fontColor($r('app.color.timeline_on_action'))
+          .backgroundColor(this.activeAccentColor()).fontColor(this.activeOnAccentColor())
+          .animation({
+            duration: this.appearanceReady ? motionPresetOf(this.motionStyle).durationMs : 0,
+            curve: Curve.EaseOut
+          })
           .onClick(() => { this.draftDecision = DraftDecision.None; })
         Button(this.draftDecision === DraftDecision.Clear ? '确认清空' :
           this.draftDecision === DraftDecision.RemovePart ? '确认删除此段' : '放弃修改并返回')
@@ -2205,10 +2224,14 @@ struct Timeline {
     } else if (name === POST_SETTINGS) {
       NavDestination() {
         SettingsPane({
-          reduceMotion: this.reduceMotion, systemReducesMotion: this.systemReducesMotion,
-          motionPreferenceReady: this.motionPreferenceReady, motionPreferenceSaving: this.motionPreferenceSaving,
-          motionPreferenceWarning: this.motionPreferenceWarning, openingWeb: this.openingWeb,
-          onClose: () => this.closePost(), onMotionChange: (enabled: boolean) => { this.updateMotionPreference(enabled); },
+          themeMode: this.themeMode, themeAccent: this.themeAccent, motionStyle: this.motionStyle,
+          appearanceReady: this.appearanceReady,
+          appearanceSaving: this.appearanceSaving, appearanceWarning: this.appearanceWarning,
+          openingWeb: this.openingWeb,
+          onThemeModeChange: (mode: ThemeMode) => { this.saveAppearancePreferences(mode, this.themeAccent, this.motionStyle); },
+          onThemeAccentChange: (accent: ThemeAccent) => { this.saveAppearancePreferences(this.themeMode, accent, this.motionStyle); },
+          onMotionStyleChange: (style: MotionStyle) => { this.saveAppearancePreferences(this.themeMode, this.themeAccent, style); },
+          onClose: () => this.closePost(),
           onWeb: () => { this.openWeb(); }, hiddenCount: this.hiddenIds.length, libraryBusy: this.libraryBusy,
            onRestoreHidden: () => { this.restoreHidden(); }
         })

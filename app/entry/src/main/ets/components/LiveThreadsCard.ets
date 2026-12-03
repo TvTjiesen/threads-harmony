@@ -55,6 +55,17 @@ export struct LiveThreadsCard {
   onToggleSave: (post: PublicPost) => void = (_post: PublicPost): void => {};
   onShare: (post: PublicPost) => void = (_post: PublicPost): void => {};
 
+  private effectiveLikeCount(): number {
+    const base: number = this.post.likeCount ?? 0;
+    const initiallyLiked: boolean = this.post.hasLiked === true;
+    const delta: number = this.liked === initiallyLiked ? 0 : (this.liked ? 1 : -1);
+    return Math.max(0, base + delta);
+  }
+
+  private verifiedAuthor(): boolean {
+    return this.post.isVerified === true || isVerifiedThreadsHandle(this.post.username);
+  }
+
   @Builder
   Avatar() {
     Button({ type: ButtonType.Circle }) {
@@ -66,7 +77,7 @@ export struct LiveThreadsCard {
             .fontColor($r('app.color.timeline_on_avatar')).textAlign(TextAlign.Center)
             .accessibilityLevel('no')
         }.width(40).height(40)
-        if (isVerifiedThreadsHandle(this.post.username)) {
+        if (this.verifiedAuthor()) {
           Stack() {
             Circle().width(16).height(16).fill(accentColorResource(this.themeAccent))
             Text('✓').width(16).height(16).fontSize('10fp').fontWeight(FontWeight.Bold)
@@ -84,16 +95,22 @@ export struct LiveThreadsCard {
   @Builder
   LikeAction() {
     Button() {
-      if (motionPresetOf(this.motionStyle).bounceEnabled && this.likeTrigger >= 0) {
-        SymbolGlyph(this.liked ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'))
-          .fontSize('19vp').fontColor([this.liked ? $r('app.color.timeline_like') : $r('app.color.timeline_text_secondary')])
-          .symbolEffect(new BounceSymbolEffect(EffectScope.WHOLE), this.likeTrigger)
-      } else {
-        SymbolGlyph(this.liked ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'))
-          .fontSize('19vp').fontColor([this.liked ? $r('app.color.timeline_like') : $r('app.color.timeline_text_secondary')])
-      }
+      Row({ space: 4 }) {
+        if (motionPresetOf(this.motionStyle).bounceEnabled && this.likeTrigger >= 0) {
+          SymbolGlyph(this.liked ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'))
+            .fontSize('19vp').fontColor([this.liked ? $r('app.color.timeline_like') : $r('app.color.timeline_text_secondary')])
+            .symbolEffect(new BounceSymbolEffect(EffectScope.WHOLE), this.likeTrigger)
+        } else {
+          SymbolGlyph(this.liked ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'))
+            .fontSize('19vp').fontColor([this.liked ? $r('app.color.timeline_like') : $r('app.color.timeline_text_secondary')])
+        }
+        if (this.effectiveLikeCount() > 0) {
+          Text(String(this.effectiveLikeCount())).fontSize('12fp')
+            .fontColor(this.liked ? $r('app.color.timeline_like') : $r('app.color.timeline_text_secondary'))
+        }
+      }.alignItems(VerticalAlign.Center)
     }.id('live-card-like-' + this.post.id).constraintSize({ minWidth: 44, minHeight: 44 })
-      .buttonStyle(ButtonStyleMode.TEXTUAL).padding(0)
+      .buttonStyle(ButtonStyleMode.TEXTUAL).padding({ left: 4, right: 8 })
       .accessibilityText(this.liked ? '取消点赞' : '点赞').accessibilitySelected(this.liked)
       .animation({ duration: motionPresetOf(this.motionStyle).durationMs, curve: Curve.EaseOut })
       .onClick((): void => { this.onToggleLike(this.post); })
@@ -105,10 +122,16 @@ export struct LiveThreadsCard {
       this.LikeAction()
       if (!this.inDetail) {
         Button() {
-          SymbolGlyph($r('sys.symbol.message')).fontSize('19vp')
-            .fontColor([$r('app.color.timeline_text_secondary')])
+          Row({ space: 4 }) {
+            SymbolGlyph($r('sys.symbol.message')).fontSize('19vp')
+              .fontColor([$r('app.color.timeline_text_secondary')])
+            if ((this.post.replyCount ?? 0) > 0) {
+              Text(String(this.post.replyCount ?? 0)).fontSize('12fp')
+                .fontColor($r('app.color.timeline_text_secondary'))
+            }
+          }.alignItems(VerticalAlign.Center)
         }.id('live-card-reply-' + this.post.id).constraintSize({ minWidth: 44, minHeight: 44 })
-          .buttonStyle(ButtonStyleMode.TEXTUAL).padding(0).accessibilityText('查看帖子与回复')
+          .buttonStyle(ButtonStyleMode.TEXTUAL).padding({ left: 4, right: 8 }).accessibilityText('查看帖子与回复')
           .onClick((): void => { this.onOpenPost(this.post); })
       }
       Button() {

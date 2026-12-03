@@ -1,12 +1,16 @@
 import { MotionStyle, ThemeAccent, accentColorResource, onAccentColorResource } from '../model/AppearanceConfig';
 import { PublicPost, PublicPostPage } from '../model/ThreadsReader';
-import { OfficialProfilePage, requestOfficialProfile } from '../model/OfficialThreadsReader';
+import { OfficialAccountProfilePage, OfficialProfilePage, requestOfficialProfile } from '../model/OfficialThreadsReader';
+import { fetchNativeAuthorPosts, fetchNativeAuthorProfile, mutateNativeFollow, NativeProfileSummary,
+  NativeWriteResult } from '../model/ThreadsNativeClient';
+import { SESSION_LOGGED_IN_KEY } from '../model/ThreadsSessionManager';
 import { requestDirectThreadsPostsAll } from '../model/ThreadsFederation';
 import { LiveThreadsCard, avatarAccentForHandle, isVerifiedThreadsHandle } from './LiveThreadsCard';
 
 @Component
 export struct OfficialAuthorSheet {
   @Prop @Watch('usernameChanged') username: string = 'threads';
+  @Prop userId: string = '';
   @Prop themeAccent: ThemeAccent = 'ink';
   @Prop motionStyle: MotionStyle = 'fluid';
   @Prop likedKeys: string[] = [];
@@ -17,15 +21,22 @@ export struct OfficialAuthorSheet {
   onToggleSave: (post: PublicPost) => void = (_post: PublicPost): void => {};
   onShare: (post: PublicPost) => void = (_post: PublicPost): void => {};
   onOpenLogin: () => void = (): void => {};
+  @StorageProp(SESSION_LOGGED_IN_KEY) private sessionLoggedIn: boolean = false;
   @State private posts: PublicPost[] = [];
   @State private cursor: string = '';
-  @State private sourceMode: 'official' | 'federated' = 'official';
+  @State private sourceMode: 'native' | 'official' | 'federated' = 'official';
   @State private statusLabel: string = '';
   @State private errorNotice: string = '';
   @State private loading: boolean = false;
   @State private loadingMore: boolean = false;
   @State private refreshing: boolean = false;
   @State private needsLogin: boolean = false;
+  @State private resolvedUserId: string = '';
+  @State private authorBio: string = '';
+  @State private followerCount: number = 0;
+  @State private isFollowing: boolean = false;
+  @State private followBusy: boolean = false;
+  @State private followNotice: string = '';
   private requestVersion: number = 0;
   private mounted: boolean = false;
 
@@ -43,8 +54,37 @@ export struct OfficialAuthorSheet {
     if (this.mounted) { this.loadProfile(false, false); }
   }
 
+  private async toggleFollowAuthor(): Promise<void> {
+    if (this.followBusy) { return; }
+    if (!this.sessionLoggedIn) {
+      this.onOpenLogin();
+      return;
+    }
+    const targetId: string = this.resolvedUserId || this.userId;
+    if (!targetId) {
+      this.followNotice = '暂未获取该作者的官方编号，无法关注。';
+      return;
+    }
+    const next: boolean = !this.isFollowing;
+    this.isFollowing = next;
+    this.followBusy = true;
+    this.followNotice = '';
+    try {
+      const res: NativeWriteResult = await mutateNativeFollow(targetId, next);
+      if (!res.ok) {
+        this.isFollowing = !next;
+        this.followNotice = res.error;
+      }
+    } catch (_error) {
+      this.isFollowing = !next;
+      this.followNotice = '关注状态未能同步，已自动回滚。';
+    } finally {
+      this.followBusy = false;
+    }
+  }
+
   private async loadProfile(append: boolean, fromPull: boolean): Promise<void> {
-    if (append && (!this.cursor || this.sourceMode !== 'federated')) { return; }
+    if (append && (!this.cursor || (this.sourceMode !== 'federated' && this.sourceMode !== 'native'))) { return; }
     if ((this.loading || this.loadingMore) && !fromPull) { return; }
     const current: number = ++this.requestVersion;
     this.loading = !append;
@@ -55,13 +95,39 @@ export struct OfficialAuthorSheet {
       this.needsLogin = false;
       this.cursor = '';
       this.posts = [];
+      this.resolvedUserId = this.userId;
     }
     try {
-      if (append) {
+      if (append && this.sourceMode === 'native' && this.resolvedUserId) {
+        const nextNative: OfficialAccountProfilePage = await fetchNativeAuthorPosts(this.resolvedUserId, this.cursor);
+        if (current !== this.requestVersion) { return; }
+        if (!nextNative.error) {
+          this.mergePosts(nextNative.posts, nextNative.nextCursor, true, 'Threads 账号直连主页');
+        } else {
+          this.errorNotice = nextNative.error;
+        }
+      } else if (append) {
         const page: PublicPostPage = await requestDirectThreadsPostsAll(this.username, this.cursor);
         if (current !== this.requestVersion) { return; }
         this.mergePage(page, true);
       } else {
+        if (this.sessionLoggedIn && this.userId) {
+          const summary: NativeProfileSummary = await fetchNativeAuthorProfile(this.userId);
+          if (current !== this.requestVersion) { return; }
+          if (!summary.error) {
+            this.resolvedUserId = summary.userId || this.userId;
+            this.authorBio = summary.bio;
+            this.followerCount = summary.followerCount;
+            this.isFollowing = summary.isFollowing;
+          }
+          const nativePosts: OfficialAccountProfilePage = await fetchNativeAuthorPosts(this.userId, '');
+          if (current !== this.requestVersion) { return; }
+          if (nativePosts.posts.length > 0 && !nativePosts.error) {
+            this.sourceMode = 'native';
+            this.mergePosts(nativePosts.posts, nativePosts.nextCursor, false, 'Threads 账号直连主页');
+            return;
+          }
+        }
         const official: OfficialProfilePage = await requestOfficialProfile(this.username);
         if (current !== this.requestVersion) { return; }
         this.needsLogin = official.pagination === 'login_required';
@@ -90,6 +156,19 @@ export struct OfficialAuthorSheet {
         this.refreshing = false;
       }
     }
+  }
+
+  private mergePosts(incoming: PublicPost[], nextCursor: string, append: boolean, label: string): void {
+    const combined: PublicPost[] = append ? this.posts.slice() : [];
+    const seen: Set<string> = new Set<string>(combined.map((item: PublicPost): string => item.permalink || item.id));
+    for (const item of incoming) {
+      const key: string = item.permalink || item.id;
+      if (!seen.has(key)) { seen.add(key); combined.push(item); }
+    }
+    this.posts = combined;
+    this.cursor = nextCursor;
+    this.errorNotice = '';
+    this.statusLabel = label;
   }
 
   private mergePage(page: PublicPostPage, append: boolean): void {
@@ -135,6 +214,24 @@ export struct OfficialAuthorSheet {
         Text(this.statusLabel || '正在读取公开主页…').id('official-author-status')
           .width('100%').fontSize('13fp').wordBreak(WordBreak.BREAK_WORD)
           .fontColor($r('app.color.timeline_text_secondary'))
+        if (this.authorBio.length > 0) {
+          Text(this.authorBio).width('100%').fontSize('14fp').wordBreak(WordBreak.BREAK_WORD)
+            .fontColor($r('app.color.timeline_text_body'))
+        }
+        if (this.followerCount > 0) {
+          Text(`${this.followerCount} 位粉丝`).fontSize('13fp').fontColor($r('app.color.timeline_text_secondary'))
+        }
+        if (this.resolvedUserId.length > 0) {
+          Button(this.isFollowing ? '已关注' : '关注').id('official-author-follow')
+            .buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minHeight: 44 })
+            .padding({ left: 16, right: 16 })
+            .backgroundColor(this.isFollowing ? $r('app.color.timeline_surface_muted') : accentColorResource(this.themeAccent))
+            .fontColor(this.isFollowing ? $r('app.color.timeline_text_primary') : onAccentColorResource(this.themeAccent))
+            .enabled(!this.followBusy).onClick((): void => { this.toggleFollowAuthor(); })
+        }
+        if (this.followNotice.length > 0) {
+          Text(this.followNotice).fontSize('12fp').fontColor($r('app.color.timeline_text_secondary'))
+        }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
     }.width('100%').padding({ top: 12, bottom: 14 })
   }

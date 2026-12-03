@@ -113,6 +113,30 @@ struct Index {
   @State private resumeTarget: string = '';
   @State private resumeHasValue: boolean = false;
   @State private resumeNotice: string = '';
+  @State private sessionDetected: boolean = false;
+
+  private refreshSessionBanner(): void {
+    try {
+      const raw = webview.WebCookieManager.fetchCookieSync('https://www.threads.com');
+      if (typeof raw !== 'string' || raw.length === 0) {
+        this.sessionDetected = false;
+        return;
+      }
+      let hasUid = false;
+      let hasSid = false;
+      for (const part of raw.split(';')) {
+        const eq = part.indexOf('=');
+        if (eq < 0) { continue; }
+        const key = part.slice(0, eq).trim().toLowerCase();
+        const val = part.slice(eq + 1).trim();
+        if (key === 'ds_user_id' && /^[0-9]{1,30}$/.test(val)) { hasUid = true; }
+        if (key === 'sessionid' && val.length >= 8) { hasSid = true; }
+      }
+      this.sessionDetected = hasUid && hasSid;
+    } catch (_error) {
+      this.sessionDetected = false;
+    }
+  }
 
   private showPublicResume(): void {
     this.resumeNotice = '';
@@ -609,20 +633,33 @@ struct Index {
 
   @Builder
   WebToolbar() {
-    Row({ space: 4 }) {
-      this.WebAction($r('sys.symbol.chevron_left'), '返回上一页', 'web-back', () => { this.goBack(); })
-      Text('Threads').fontSize('20fp').fontWeight(FontWeight.Medium).maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
-        .fontColor($r('app.color.timeline_text_primary')).margin({ left: 4, right: 4 })
-      if (Number(router.getLength()) > 1) {
-        this.WebAction($r('sys.symbol.house'), '返回本地首页', 'web-local-home', () => { router.back(); })
+    Column() {
+      Row({ space: 4 }) {
+        this.WebAction($r('sys.symbol.chevron_left'), '返回上一页', 'web-back', () => { this.goBack(); })
+        Text('Threads').fontSize('20fp').fontWeight(FontWeight.Medium).maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+          .fontColor($r('app.color.timeline_text_primary')).margin({ left: 4, right: 4 })
+        if (Number(router.getLength()) > 1) {
+          this.WebAction($r('sys.symbol.house'), '返回本地首页', 'web-local-home', () => { router.back(); })
+        }
+        this.WebAction($r('sys.symbol.bookmark'), '网页续读', 'web-resume', () => { this.showPublicResume(); })
+        this.WebAction($r('sys.symbol.gearshape'), '网络设置', 'web-settings', () => { this.showSettings = true; })
+        this.WebAction($r('sys.symbol.arrow_clockwise'), '刷新当前网页', 'web-reload', () => { this.refreshPage(); })
       }
-      this.WebAction($r('sys.symbol.bookmark'), '网页续读', 'web-resume', () => { this.showPublicResume(); })
-      this.WebAction($r('sys.symbol.gearshape'), '网络设置', 'web-settings', () => { this.showSettings = true; })
-      this.WebAction($r('sys.symbol.arrow_clockwise'), '刷新当前网页', 'web-reload', () => { this.refreshPage(); })
-    }
-    .id('web-toolbar').width('100%').constraintSize({ maxWidth: 960 })
-    .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+      .id('web-toolbar').width('100%').constraintSize({ maxWidth: 960 })
+      .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+      if (this.sessionDetected && Number(router.getLength()) > 1) {
+        Row({ space: 10 }) {
+          Text('已检测到 Threads 账号登录').layoutWeight(1).fontSize('14fp').fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.timeline_text_primary'))
+          Button('返回原生体验').id('web-login-done').buttonStyle(ButtonStyleMode.TEXTUAL)
+            .constraintSize({ minHeight: 44 }).padding({ left: 14, right: 14 })
+            .backgroundColor($r('app.color.timeline_action')).fontColor($r('app.color.timeline_on_action'))
+            .onClick(() => { router.back(); })
+        }.width('100%').constraintSize({ maxWidth: 960 }).padding({ left: 14, right: 14, top: 8, bottom: 8 })
+          .backgroundColor($r('app.color.timeline_surface_muted'))
+      }
+    }.width('100%')
     .bindSheet($$this.showResume, this.PublicResumePanel(), {
       height: SheetSize.LARGE,
       showClose: false,
@@ -826,6 +863,7 @@ struct Index {
           if (this.isActiveMainFrame(event.url)) {
             this.finishLoading();
           }
+          this.refreshSessionBanner();
         })
         .onErrorReceive((event) => {
           if (event.request.isMainFrame()) {

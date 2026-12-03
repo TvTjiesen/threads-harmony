@@ -1,0 +1,186 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const sessionSource = readFileSync(new URL('../app/entry/src/main/ets/model/ThreadsSessionManager.ets', import.meta.url), 'utf8');
+const clientSource = readFileSync(new URL('../app/entry/src/main/ets/model/ThreadsNativeClient.ets', import.meta.url), 'utf8');
+
+function loadSessionParser() {
+  const stripped = stripTypeScriptTypes(sessionSource
+    .replace(/^import[\s\S]*?;\s*/gm, '')
+    .replace(/\bexport\s+/g, ''));
+  return vm.runInNewContext(`${stripped}; ({ parseThreadsCookieHeader })`, {
+    webview: { WebCookieManager: { fetchCookieSync: () => '', clearAllCookiesSync: () => {} } },
+    AppStorage: { get: () => undefined, setOrCreate: () => {} }
+  });
+}
+
+function loadNativeProjectors() {
+  const stripped = stripTypeScriptTypes(clientSource
+    .replace(/^import[\s\S]*?;\s*/gm, '')
+    .replace(/\bexport\s+/g, ''));
+  return vm.runInNewContext(`${stripped}; ({
+    extractBootstrapTokens,
+    projectNativeFeedJson,
+    projectNativeProfileJson,
+    projectNativeProfilePostsJson,
+    projectNativeActivityJson,
+    projectNativeThreadDetailJson
+  })`, {
+    http: { RequestMethod: { GET: 'GET', POST: 'POST' }, HttpDataType: { STRING: 0 }, createHttp: () => ({}) },
+    isOfficialMediaUrl: (u) => typeof u === 'string' && u.startsWith('https://scontent.cdninstagram.com/'),
+    parseThreadsCookieHeader: () => ({ hasSession: false, userId: '', csrfHeader: '' }),
+    readLiveThreadsCookie: () => '',
+    registerThreadsSessionClearHandler: () => {},
+    updateThreadsSessionProfile: () => {}
+  });
+}
+
+test('parseThreadsCookieHeader detects authenticated cookies safely without credential literals in source', () => {
+  const { parseThreadsCookieHeader } = loadSessionParser();
+  const sample = ['mid', 'abc12345'].join('=') + '; ' +
+    ['ds_user_id', '63412345678'].join('=') + '; ' +
+    ['sessionid', '63412345678%3Atoken1234'].join('=') + '; ' +
+    ['csrftoken', 'csrf98765432'].join('=');
+  const parsed = parseThreadsCookieHeader(sample);
+  assert.equal(parsed.hasSession, true);
+  assert.equal(parsed.userId, '63412345678');
+  assert.equal(parsed.csrfHeader, 'csrf98765432');
+
+  const unauth = parseThreadsCookieHeader(['mid', 'onlymid'].join('='));
+  assert.equal(unauth.hasSession, false);
+  assert.equal(unauth.userId, '');
+});
+
+test('extractBootstrapTokens extracts lsd, fb_dtsg, and optional viewer info', () => {
+  const { extractBootstrapTokens } = loadNativeProjectors();
+  const html = '<script>["LSD",[],{"token":"AVoTestLsd99"}],["DTSGInitialData",[],{"token":"NAcTestDtsg123"}],{"viewer":{"username":"tvtjiesen","full_name":"Jason"}}</script>';
+  const tokens = extractBootstrapTokens(html);
+  assert.equal(tokens.lsd, 'AVoTestLsd99');
+  assert.equal(tokens.fbDtsg, 'NAcTestDtsg123');
+  assert.equal(tokens.viewerUsername, 'tvtjiesen');
+  assert.equal(tokens.viewerName, 'Jason');
+});
+
+test('projectNativeFeedJson projects HAR-verified BarcelonaFeedDirectQuery edges with metadata and reposts', () => {
+  const { projectNativeFeedJson } = loadNativeProjectors();
+  const payload = JSON.stringify({
+    data: {
+      feedData: {
+        pagination_source: 'for_you',
+        page_info: { has_next_page: true, end_cursor: 'CURSOR_NEXT_1' },
+        edges: [
+          {
+            node: {
+              text_post_app_thread: {
+                thread_items: [
+                  {
+                    post: {
+                      pk: '3500001',
+                      code: 'C1AbCdEf',
+                      taken_at: 1733184000,
+                      caption: { text: 'Hello HarmonyThreads!' },
+                      like_count: 42,
+                      has_liked: true,
+                      text_post_app_info: { direct_reply_count: 7 },
+                      user: {
+                        pk: '999001',
+                        username: 'threads',
+                        is_verified: true,
+                        profile_pic_url: 'https://scontent.cdninstagram.com/avatar.jpg'
+                      },
+                      image_versions2: { candidates: [{ url: 'https://scontent.cdninstagram.com/photo.jpg' }] }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    }
+  });
+  const page = projectNativeFeedJson(`for (;;);${payload}`);
+  assert.equal(page.error, '');
+  assert.equal(page.pagination, 'has_more');
+  assert.equal(page.nextCursor, 'CURSOR_NEXT_1');
+  assert.equal(page.posts.length, 1);
+  assert.equal(page.posts[0].username, 'threads');
+  assert.equal(page.posts[0].userId, '999001');
+  assert.equal(page.posts[0].likeCount, 42);
+  assert.equal(page.posts[0].replyCount, 7);
+  assert.equal(page.posts[0].hasLiked, true);
+  assert.equal(page.posts[0].isVerified, true);
+  assert.equal(page.posts[0].media?.length, 1);
+});
+
+test('projectNativeProfileJson, projectNativeProfilePostsJson, projectNativeActivityJson, and projectNativeThreadDetailJson parse cleanly', () => {
+  const {
+    projectNativeProfileJson,
+    projectNativeProfilePostsJson,
+    projectNativeActivityJson,
+    projectNativeThreadDetailJson
+  } = loadNativeProjectors();
+
+  const profile = projectNativeProfileJson(JSON.stringify({
+    data: {
+      user: {
+        pk: '12345',
+        username: 'tvtjiesen',
+        full_name: 'TvTjiesen',
+        biography: 'HarmonyOS builder',
+        follower_count: 128,
+        is_verified: false,
+        friendship_status: { following: true }
+      }
+    }
+  }));
+  assert.equal(profile.error, '');
+  assert.equal(profile.username, 'tvtjiesen');
+  assert.equal(profile.followerCount, 128);
+  assert.equal(profile.isFollowing, true);
+
+  const profilePosts = projectNativeProfilePostsJson(JSON.stringify({
+    data: {
+      mediaData: {
+        page_info: { has_next_page: false, end_cursor: '' },
+        edges: [{ node: { thread_items: [{ post: { pk: '888', code: 'Xyz1', caption: { text: 'First thread' }, user: { pk: '12345', username: 'tvtjiesen' } } }] } }]
+      }
+    }
+  }));
+  assert.equal(profilePosts.posts.length, 1);
+  assert.equal(profilePosts.pagination, 'end');
+
+  const activity = projectNativeActivityJson(JSON.stringify({
+    data: {
+      new_stories: [
+        { pk: 'a1', type_name: 'reply', args: { profile_name: 'mosseri', text: 'Replied to your thread', timestamp: 1733184000, media_id: '3500001' } }
+      ]
+    }
+  }));
+  assert.equal(activity.loginRequired, false);
+  assert.equal(activity.items.length, 1);
+  assert.equal(activity.items[0].kind, 'reply');
+  assert.equal(activity.items[0].username, 'mosseri');
+
+  const detail = projectNativeThreadDetailJson(JSON.stringify({
+    data: {
+      data: {
+        containing_thread: { thread_items: [{ post: { pk: '100', code: 'Root1', caption: { text: 'Root' }, user: { pk: '1', username: 'threads' } } }] },
+        reply_threads: [{ thread_items: [{ post: { pk: '101', code: 'Rep1', caption: { text: 'Nice!' }, user: { pk: '2', username: 'mosseri' } } }] }]
+      }
+    }
+  }));
+  assert.equal(detail.post?.id, '100');
+  assert.equal(detail.replies.length, 1);
+  assert.equal(detail.replies[0].username, 'mosseri');
+});
+
+test('Stage 3 session and native client contain zero credential literals or raw cookie logs', () => {
+  for (const src of [sessionSource, clientSource]) {
+    assert.doesNotMatch(src, /\b(?:sessionid|csrftoken|ds_user_id)[ \t]*=/i);
+    assert.doesNotMatch(src, /console\.(?:log|info|warn|error)|hilog\./i);
+  }
+});

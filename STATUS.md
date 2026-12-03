@@ -1,16 +1,17 @@
 # 项目状态
 
-## 当前状态快照（2026-12-03 · 成熟消费级 App 路线重定标）
+## 当前状态快照（2026-12-03 · 成熟消费级 App 路线 · 阶段 3 端内真实会话与读写闭环落地）
 
-- **唯一有效分支与基线**：`threads-protocol-capture`（工作树 `C:\tmp\threads-protocol-capture`，已按「完全成熟可交付的消费级 HarmonyOS Threads App」重新定标，当前真实总进度 **53%**，取代旧原型阶段进度口径）。
-- **本轮重大跨越（已实编签名 `2,379,038 B` 并在 API 26 模拟器真机实跑截屏验过）**：
-  - ✅ **首屏扶正 + 真实 Threads 数据直连**：彻底移除首页旧「本机预览」与离线假帖霸屏；落地 [LiveHomeFeed.ets](app/entry/src/main/ets/components/LiveHomeFeed.ets)（账号流 → 官方公开流 → 多节点直连联邦流三级自动级联、原生下拉刷新 `Refresh`、骨架屏、`精选实时 / @threads / @mosseri / @zuck` 频道条、登录引导卡与分页加载），实机首屏已直接拉出 `@threads` 实时真帖。
-  - ✅ **经典 Threads 视觉排版与全栈主题/动效联动**：新增 [LiveThreadsCard.ets](app/entry/src/main/ets/components/LiveThreadsCard.ets)（左头像+官方认证徽标+串文竖线+相对时间+媒体+弹簧点赞 4 键栏）、[AppearanceSheet.ets](app/entry/src/main/ets/components/AppearanceSheet.ets)（首页顶栏与个人页一键呼出的实时换肤与动效弹窗）、[OfficialThreadDetail.ets](app/entry/src/main/ets/components/OfficialThreadDetail.ets)（真帖+回复详情）与 [OfficialAuthorSheet.ets](app/entry/src/main/ets/components/OfficialAuthorSheet.ets)（真作者主页）；`HdsTabs` 悬浮玻璃底栏已接入用户主题强调色与动效时长；`DiscoveryPane` / `ActivityPane` / `LibraryHub` 全面去原型文案并补齐热门官方创作者直达、个人统计栏与快捷外观入口。
-  - ✅ **实机 E2E 与全量回归**：API 26 手机模拟器实跑 `verify-flagship-home-live` **5/5 PASS**（首屏真流 → 快捷外观弹窗 → 实时切换深色+松青温纸 → 打开真帖详情与回复 → 返回恢复）+ `device-smoke --ui` **7/7 PASS**；全仓 Node 单测 **381/381 PASS**、`release-readiness-check` **8/8 PASS**。
-- **距离「完全成熟可交付 App」的核心剩余缺口（47%）**：
-  1. **真实账号会话与核心写能力**（阶段 3，最大缺口）：端内无缝登录态接管与持久化、真实个性化为你/关注中流、真实通知中心，以及点赞/回复/转发/发帖/关注等写操作与乐观更新；
-  2. **去中转直连与全站原生搜索**（阶段 2）：摆脱本机 18951 中转依赖、接入 `BarcelonaSearchResultsQuery` 全站搜索与热门话题；
-  3. **真实发帖闭环与多端真机打磨**（阶段 1/4/5）：真实发帖与媒体上传、Hero 共享转场动效打磨、MatePad Edge 与 Pura X View 真机实测 + Profiler 正式基线 + Release 交付包。
+- **唯一有效分支与基线**：`threads-protocol-capture`（工作树 `C:\tmp\threads-protocol-capture`，按「完全成熟可交付消费级 HarmonyOS Threads App」口径，当前真实总进度 **68%**）。
+- **本轮实证落地（阶段 3 端内真实登录态接管 + 端上直连读写闭环，签名 HAP `2,582,289 B` 实机验收通过）**：
+  - ✅ **端内真实账号会话接管（零明文落盘）**：新增 [ThreadsSessionManager.ets](app/entry/src/main/ets/model/ThreadsSessionManager.ets) 与 `Index.ets`（及镜像 `overlay/.../Index.ets`）`onPageEnd` 实时登录检测横幅（`已检测到 Threads 账号登录 · 返回原生体验`），纯内存读取官方 `WebCookieManager` 会话，不写入 Preferences/日志，支持「我的」一键 `退出登录` 清空 Cookie 与内存令牌。
+  - ✅ **端上直连官方 GraphQL 读链路（去 PC 中转优先）**：新增 [ThreadsNativeClient.ets](app/entry/src/main/ets/model/ThreadsNativeClient.ets)，基于脱敏 HAR 实证的 6 个官方 `doc_id` 直接在端上对接 `https://www.threads.com`：首页为你/关注流与分页（`29508963772104601` / `29904524279152900`）、个人/作者资料与分页（`41203256789273838` / `29091664617122586`）、串文回复（`29107227388904895`）与动态通知流（`28312166835125938`）。`LiveHomeFeed` 优先走端上直连账号流，未登录自动降级官方公开流与直连联邦流。
+  - ✅ **真实社交写能力与乐观更新回滚**：落地点赞/取消点赞（首页/详情乐观更新 + 失败自动回滚与真实错误提示）、作者主页真实关注/取消关注、详情页底部原生回复输入栏（`live-detail-reply-input`）、写帖预览页「发布到 Threads」多段串文串行发布；卡片补齐真实点赞数/回复数与圆形认证角标。
+  - ✅ **全量验证与零凭据门禁**：全仓 Node 回归 **386/386 PASS**（含新增 [threads-native-session.test.mjs](tools/threads-native-session.test.mjs) 5/5）、`release-readiness-check` **8/8 PASS**、`CompileArkTS` 0 Error（签名 HAP `2,582,289 B`）；API 26 模拟器真跑 `verify-flagship-home-live` **5/5 PASS**、`device-smoke --ui` **7/7 PASS**、实机 `hilog` 零敏感字段脱敏审计 **PASS**。
+- **距离「完全成熟可交付 App」的剩余缺口（32%）**：
+  1. **真实已登录账号真机实测与写接口终验**：在 MatePad Edge / Pura X View 端内完成一次真实账号登录，实测直连为你/关注流、真实通知以及点赞/关注/回复/发帖的线上服务器回包（如遇 Meta 接口字段微调即时修正）；
+  2. **原生全站搜索与媒体上传发帖**：接入 `BarcelonaSearchResultsQuery` 全站搜索、图片/视频真实上传发布；
+  3. **真机体验精修与正式发版**：Hero 共享转场动效打磨、MatePad Edge（多窗/键鼠）与 Pura X View（阔直板主用机）DevEco Profiler 正式基线采样及 Release 交付包。
 - **设备口径**：主用日用目标为 **Pura X View**（阔直板手机，折叠/外屏验收不适用），副屏宽窗/多窗/键鼠目标为 **MatePad Edge**（API 26）。
 
 > 跨平台规范入口见 [`AGENTS.md`](AGENTS.md)。以下为历史迭代归档（保留作证据，不代表最新阶段）。

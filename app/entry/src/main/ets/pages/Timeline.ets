@@ -29,6 +29,10 @@ import { LiveHomeFeed } from '../components/LiveHomeFeed';
 import { OfficialThreadDetail } from '../components/OfficialThreadDetail';
 import { OfficialAuthorSheet } from '../components/OfficialAuthorSheet';
 import { PublicPost } from '../model/ThreadsReader';
+import { clearThreadsSession, SESSION_FOLLOWER_COUNT_KEY, SESSION_LOGGED_IN_KEY, SESSION_USERNAME_KEY,
+  syncThreadsSessionFromWebView } from '../model/ThreadsSessionManager';
+import { ensureNativeSessionProfile, mutateNativeLike, mutateNativePublishThread,
+  NativeWriteResult } from '../model/ThreadsNativeClient';
 import { accentColorResource, MotionStyle, motionPresetOf, normalizeMotionStyle, normalizeThemeAccent,
   normalizeThemeMode, onAccentColorResource, ThemeAccent, ThemeMode, THEME_MODE_KEY, THEME_ACCENT_KEY,
   MOTION_STYLE_KEY } from '../model/AppearanceConfig';
@@ -209,6 +213,13 @@ struct Timeline {
   @State private liveSavedKeys: string[] = [];
   @State private activeOfficialPost: PublicPost | undefined = undefined;
   @State private activeOfficialAuthor: string = 'threads';
+  @State private activeOfficialAuthorId: string = '';
+  @State private liveActionNotice: string = '';
+  @State private publishingToThreads: boolean = false;
+  @State private publishThreadsMessage: string = '';
+  @StorageProp('threadsSessionLoggedIn') private sessionLoggedIn: boolean = false;
+  @StorageProp('threadsSessionUsername') private sessionUsername: string = '';
+  @StorageProp('threadsSessionFollowerCount') private sessionFollowers: number = 0;
   @State private publicDetailRelay: boolean = false;
   @State private publicDetailSource: string = 'mastodon.social';
   @State private videoDestinationVisible: boolean = false;
@@ -249,12 +260,16 @@ struct Timeline {
     this.loadAppearancePreferences();
     this.loadLibrary();
     this.loadIdentity();
+    this.refreshThreadsSession();
   }
 
   onPageShow(): void {
     this.timelineVisible = this.detailPaths.size() === 0 && this.selectedTab === ShellTab.Home;
     if (this.restorePending) {
       this.scheduleReadingRestore();
+    }
+    if (typeof this.refreshThreadsSession === 'function') {
+      this.refreshThreadsSession();
     }
   }
 
@@ -901,20 +916,91 @@ struct Timeline {
     this.detailPaths.pushPath({ name: OFFICIAL_THREAD_DETAIL, onPop: () => this.onPageShow() }, this.allowsPageTransition());
   }
 
-  private openOfficialAuthor(username: string): void {
+  private refreshThreadsSession(): void {
+    try {
+      const snap = syncThreadsSessionFromWebView();
+      if (snap.loggedIn && !snap.username) {
+        ensureNativeSessionProfile().catch(() => {});
+      }
+    } catch (_error) {
+      // Session sync is skipped in pure JS unit-test contexts.
+    }
+  }
+
+  private handleHomeLoginAction(): void {
+    if (this.sessionLoggedIn) { this.selectTab(ShellTab.Profile); } else { this.openWeb(); }
+  }
+
+  private signOutThreads(): void {
+    clearThreadsSession();
+    this.liveActionNotice = '已退出 Threads 账号登录。';
+  }
+
+  private openOfficialAuthor(username: string, userId: string = ''): void {
     const cleaned = username.trim().replace(/^@/, '');
     if (!cleaned) { return; }
     this.rememberReadingPosition();
     this.timelineVisible = false;
     this.activeOfficialAuthor = cleaned;
+    this.activeOfficialAuthorId = userId;
     this.detailPaths.pushPath({ name: OFFICIAL_AUTHOR_PROFILE, onPop: () => this.onPageShow() }, this.allowsPageTransition());
   }
 
   private toggleLiveLike(post: PublicPost): void {
-    if (this.liveLikedKeys.includes(post.id)) {
+    const wasLiked = this.liveLikedKeys.includes(post.id);
+    const nextLiked = !wasLiked;
+    this.liveActionNotice = '';
+    if (wasLiked) {
       this.liveLikedKeys = this.liveLikedKeys.filter((id: string) => id !== post.id);
     } else {
       this.liveLikedKeys = [...this.liveLikedKeys, post.id];
+    }
+    if (this.sessionLoggedIn && post.id) {
+      mutateNativeLike(post.id, nextLiked).then((res: NativeWriteResult): void => {
+        if (!res.ok) {
+          if (nextLiked) {
+            this.liveLikedKeys = this.liveLikedKeys.filter((id: string) => id !== post.id);
+          } else if (!this.liveLikedKeys.includes(post.id)) {
+            this.liveLikedKeys = [...this.liveLikedKeys, post.id];
+          }
+          this.liveActionNotice = res.error;
+        }
+      }).catch((): void => {
+        if (nextLiked) {
+          this.liveLikedKeys = this.liveLikedKeys.filter((id: string) => id !== post.id);
+        }
+        this.liveActionNotice = '点赞未能同步到 Threads，已自动回滚。';
+      });
+    }
+  }
+
+  private async publishPreviewToThreads(): Promise<void> {
+    if (this.publishingToThreads) { return; }
+    if (!this.sessionLoggedIn) {
+      this.publishThreadsMessage = '请先登录 Threads 账号后再发布。';
+      return;
+    }
+    const parts: string[] = [this.previewBody.trim()];
+    for (const seg of this.previewContinuation) {
+      if (seg.body.trim().length > 0) { parts.push(seg.body.trim()); }
+    }
+    this.publishingToThreads = true;
+    this.publishThreadsMessage = '';
+    try {
+      const res: NativeWriteResult = await mutateNativePublishThread(parts);
+      if (res.ok) {
+        this.publishThreadsMessage = '';
+        this.liveActionNotice = '串文已发布到你的 Threads 账号。';
+        this.selectedTab = ShellTab.Home;
+        this.closePostPreview();
+        this.leaveComposer();
+      } else {
+        this.publishThreadsMessage = res.error;
+      }
+    } catch (_error) {
+      this.publishThreadsMessage = '发布失败，草稿内容仍完整保留。';
+    } finally {
+      this.publishingToThreads = false;
     }
   }
 
@@ -1948,7 +2034,17 @@ struct Timeline {
             .id('composer-preview-confirm').width('100%').constraintSize({ minHeight: 48 })
             .padding({ left: 14, right: 14, top: 8, bottom: 8 })
             .buttonStyle(ButtonStyleMode.EMPHASIZED)
-            .enabled(this.libraryReady && !this.libraryBusy).onClick(() => { this.addPreviewToTimeline(); })
+            .enabled(this.libraryReady && !this.libraryBusy && !this.publishingToThreads).onClick(() => { this.addPreviewToTimeline(); })
+          if (this.sessionLoggedIn) {
+            Button(this.publishingToThreads ? '正在发布到 Threads…' : '发布到 Threads').id('composer-publish-threads')
+              .width('100%').constraintSize({ minHeight: 48 }).buttonStyle(ButtonStyleMode.TEXTUAL)
+              .backgroundColor(this.activeAccentColor()).fontColor(this.activeOnAccentColor())
+              .enabled(!this.publishingToThreads && !this.libraryBusy).onClick(() => { this.publishPreviewToThreads(); })
+          }
+          if (this.publishThreadsMessage.length > 0) {
+            Text(this.publishThreadsMessage).id('composer-publish-error').width('100%').fontSize(13)
+              .fontColor($r('app.color.timeline_text_secondary')).wordBreak(WordBreak.BREAK_WORD)
+          }
         }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 18, right: 18, top: 8, bottom: 8 })
       }.width('100%').constraintSize({ maxHeight: this.composerActionHeight() }).scrollBar(BarState.Auto)
     }.width('100%').height('100%').constraintSize({ maxWidth: 640 })
@@ -2297,6 +2393,7 @@ struct Timeline {
       NavDestination() {
         OfficialAuthorSheet({
           username: this.activeOfficialAuthor,
+          userId: this.activeOfficialAuthorId,
           themeAccent: this.themeAccent,
           motionStyle: this.motionStyle,
           likedKeys: this.liveLikedKeys,
@@ -2405,12 +2502,13 @@ struct Timeline {
           }.id('home-appearance-btn').buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minHeight: 44 })
             .padding({ left: 12, right: 12 }).backgroundColor($r('app.color.timeline_surface_muted'))
             .onClick(() => { this.appearanceSheetOpen = true; })
-          Button('登录', { type: ButtonType.Capsule }).id('home-login-btn').buttonStyle(ButtonStyleMode.TEXTUAL)
+          Button(this.sessionLoggedIn ? (this.sessionUsername ? '@' + this.sessionUsername : '已登录') : '登录',
+            { type: ButtonType.Capsule }).id('home-login-btn').buttonStyle(ButtonStyleMode.TEXTUAL)
             .constraintSize({ minHeight: 44 }).padding({ left: 12, right: 12 })
             .fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.activeOnAccentColor())
             .backgroundColor(this.activeAccentColor())
             .animation({ duration: this.appearanceReady ? motionPresetOf(this.motionStyle).durationMs : 0, curve: Curve.EaseOut })
-            .onClick(() => { this.openWeb(); })
+            .onClick(() => this.handleHomeLoginAction())
         }.alignItems(VerticalAlign.Center)
       }.width('100%')
       TabSegmentButtonV2({ items: this.feedSegments, itemMaxFontScale: 2, selectedIndex: this.followingOnly ? 1 : 0,
@@ -2440,6 +2538,9 @@ struct Timeline {
       postCount: this.library?.posts?.length ?? 0,
       savedCount: (this.savedIds?.length ?? 0) + (this.liveSavedKeys?.length ?? 0),
       likedCount: (this.likedIds?.length ?? 0) + (this.liveLikedKeys?.length ?? 0),
+      sessionLoggedIn: this.sessionLoggedIn,
+      sessionUsername: this.sessionUsername,
+      sessionFollowers: this.sessionFollowers,
       onMediaMode: (value: number) => { this.profileMediaMode = value; },
       hasItems: this.libraryMode === 3 ? this.localReplies.length > 0 : this.profilePosts().length > 0,
       busy: this.libraryLoading || this.libraryBusy || this.identityBusy,
@@ -2449,14 +2550,16 @@ struct Timeline {
       onBrowse: () => this.selectTab(ShellTab.Home),
       items: () => { this.ProfileItems() }, onMode: (value: number) => { this.libraryMode = value; },
       onEdit: () => { this.openIdentity(); }, onCompose: () => this.openComposer(), onSettings: () => this.openSettings(),
-      onWeb: () => { this.openWeb(); }, onOpenAppearance: () => { this.appearanceSheetOpen = true; } })
+      onWeb: () => { this.openWeb(); }, onOpenAppearance: () => { this.appearanceSheetOpen = true; },
+      onSignOut: () => { this.signOutThreads(); } })
   }
 
   @Builder
   ActivityRoot() {
     ActivityPane({ entries: this.activityEntries(), themeAccent: this.themeAccent, motionStyle: this.motionStyle,
       onOpen: (entry: ActivityEntry) => this.openActivityPost(entry, 'activity-entry-' + entry.id),
-      onOpenLogin: () => { this.openWeb(); } })
+      onOpenLogin: () => { this.openWeb(); },
+      onOpenAuthor: (username: string) => this.openOfficialAuthor(username) })
   }
 
   @Builder
@@ -2484,6 +2587,7 @@ struct Timeline {
         likedKeys: this.liveLikedKeys,
         savedKeys: this.liveSavedKeys,
         localPostCount: this.library.posts.length,
+        actionNotice: this.liveActionNotice,
         onOpenPost: (item: PublicPost) => this.openOfficialThreadDetail(item),
         onOpenAuthor: (username: string) => this.openOfficialAuthor(username),
         onToggleLike: (item: PublicPost) => this.toggleLiveLike(item),

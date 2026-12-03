@@ -16,6 +16,9 @@ export struct LibraryHub {
   @Prop postCount: number = 0;
   @Prop savedCount: number = 0;
   @Prop likedCount: number = 0;
+  @Prop sessionLoggedIn: boolean = false;
+  @Prop sessionUsername: string = '';
+  @Prop sessionFollowers: number = 0;
   private readonly mediaFilters: SegmentButtonV2Items = new SegmentButtonV2Items([
     { text: '全部' }, { text: '图片' }, { text: '视频' }
   ]);
@@ -31,6 +34,7 @@ export struct LibraryHub {
   onSettings: () => void = (): void => {};
   onWeb: () => void = (): void => {};
   onOpenAppearance: () => void = (): void => {};
+  onSignOut: () => void = (): void => {};
   onBrowse?: () => void;
   onRetryRead?: () => void;
   @StorageProp('timelineFontScale') private fontScale: number = 1;
@@ -105,7 +109,21 @@ export struct LibraryHub {
             .fontColor($r('app.color.timeline_text_primary'))
           Text(`${this.savedCount} 收藏`).fontSize('14fp').fontColor($r('app.color.timeline_text_secondary'))
           Text(`${this.likedCount} 点赞`).fontSize('14fp').fontColor($r('app.color.timeline_text_secondary'))
+          if (this.sessionFollowers > 0) {
+            Text(`${this.sessionFollowers} 粉丝`).fontSize('14fp').fontColor($r('app.color.timeline_text_secondary'))
+          }
         }.width('100%').padding({ top: 2 })
+        if (this.sessionLoggedIn) {
+          Row({ space: 8 }) {
+            Text(this.sessionUsername ? `已连接 @${this.sessionUsername}` : '已连接 Threads 账号')
+              .id('library-session-badge').layoutWeight(1).fontSize('13fp').fontWeight(FontWeight.Medium)
+              .fontColor(accentColorResource(this.themeAccent))
+            Button('退出登录').id('library-sign-out').buttonStyle(ButtonStyleMode.TEXTUAL)
+              .constraintSize({ minHeight: 44 }).fontSize('13fp')
+              .fontColor($r('app.color.timeline_text_secondary')).onClick(() => this.onSignOut())
+          }.width('100%').padding({ left: 12, right: 8, top: 4, bottom: 4 }).borderRadius(12)
+            .backgroundColor($r('app.color.timeline_surface_muted'))
+        }
       }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(18)
         .backgroundColor($r('app.color.timeline_surface'))
       Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {

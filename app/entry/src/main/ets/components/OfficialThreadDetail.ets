@@ -1,6 +1,8 @@
 import { MotionStyle, ThemeAccent, accentColorResource, onAccentColorResource } from '../model/AppearanceConfig';
 import { PublicDiscussion, PublicPost } from '../model/ThreadsReader';
 import { OfficialPagination, OfficialPostPage, requestOfficialPost } from '../model/OfficialThreadsReader';
+import { fetchNativeThreadDetail, mutateNativePublishTextPost, NativeWriteResult } from '../model/ThreadsNativeClient';
+import { SESSION_LOGGED_IN_KEY, SESSION_USERNAME_KEY } from '../model/ThreadsSessionManager';
 import { requestDirectThreadsDiscussionFromNode } from '../model/ThreadsFederation';
 import { LiveThreadsCard } from './LiveThreadsCard';
 
@@ -23,6 +25,11 @@ export struct OfficialThreadDetail {
   @State private loading: boolean = false;
   @State private errorNotice: string = '';
   @State private pagination: OfficialPagination = 'unverified';
+  @State private replyText: string = '';
+  @State private replySending: boolean = false;
+  @State private replyNotice: string = '';
+  @StorageProp(SESSION_LOGGED_IN_KEY) private sessionLoggedIn: boolean = false;
+  @StorageProp(SESSION_USERNAME_KEY) private sessionUsername: string = '';
   private requestVersion: number = 0;
 
   aboutToAppear(): void { this.loadDiscussion(); }
@@ -36,6 +43,15 @@ export struct OfficialThreadDetail {
     this.replies = [];
     this.pagination = 'unverified';
     try {
+      if (this.sessionLoggedIn && this.post.id) {
+        const nativeDetail: OfficialPostPage = await fetchNativeThreadDetail(this.post.id);
+        if (current === this.requestVersion && !nativeDetail.error) {
+          this.replies = nativeDetail.replies;
+          this.pagination = nativeDetail.pagination;
+          this.errorNotice = '';
+          return;
+        }
+      }
       if (this.post.source === 'threads-public-web' || this.post.source === 'threads-account-web') {
         const match: RegExpExecArray | null = /\/post\/([A-Za-z0-9_-]{1,100})/.exec(this.post.permalink);
         if (match === null) {
@@ -60,6 +76,41 @@ export struct OfficialThreadDetail {
       if (current === this.requestVersion) { this.errorNotice = '暂时无法读取这条帖子的回复。'; }
     } finally {
       if (current === this.requestVersion) { this.loading = false; }
+    }
+  }
+
+  private async sendReply(): Promise<void> {
+    if (this.replySending) { return; }
+    if (!this.sessionLoggedIn) {
+      this.onOpenWeb();
+      return;
+    }
+    const text: string = this.replyText.trim();
+    if (text.length === 0) { return; }
+    this.replySending = true;
+    this.replyNotice = '';
+    try {
+      const res: NativeWriteResult = await mutateNativePublishTextPost(text, this.post.id);
+      if (res.ok) {
+        const created: PublicPost = {
+          id: res.id || `reply-${Date.now()}`,
+          username: this.sessionUsername || 'me',
+          text: text,
+          permalink: this.post.permalink,
+          timestamp: new Date().toISOString(),
+          mediaType: 'TEXT_POST',
+          source: 'threads-account-web'
+        };
+        this.replies = [created, ...this.replies];
+        this.replyText = '';
+        this.replyNotice = '回复已同步发布到 Threads。';
+      } else {
+        this.replyNotice = res.error;
+      }
+    } catch (_error) {
+      this.replyNotice = '回复发送失败，正文仍已保留。';
+    } finally {
+      this.replySending = false;
     }
   }
 
@@ -152,7 +203,31 @@ export struct OfficialThreadDetail {
           }
         }, (item: PublicPost): string => item.id + ':' + item.permalink)
       }.id('live-detail-list').width('100%').layoutWeight(1)
-        .padding({ left: 16, right: 16, bottom: 20 }).scrollBar(BarState.Auto)
+        .padding({ left: 16, right: 16, bottom: 12 }).scrollBar(BarState.Auto)
+      Divider().strokeWidth(0.5).color($r('app.color.timeline_border'))
+      Column({ space: 6 }) {
+        if (this.replyNotice.length > 0) {
+          Text(this.replyNotice).id('live-detail-reply-notice').width('100%').fontSize('12fp')
+            .fontColor($r('app.color.timeline_text_secondary'))
+        }
+        Row({ space: 8 }) {
+          TextInput({ text: this.replyText,
+            placeholder: this.sessionLoggedIn ? `回复 @${this.post.username}…` : '登录 Threads 后即可直接回复' })
+            .id('live-detail-reply-input').layoutWeight(1).constraintSize({ minHeight: 44 }).maxLength(500)
+            .fontSize('15fp').backgroundColor($r('app.color.timeline_surface_muted'))
+            .fontColor($r('app.color.timeline_text_primary'))
+            .placeholderColor($r('app.color.timeline_text_secondary')).borderRadius(22)
+            .padding({ left: 14, right: 14 }).enabled(!this.replySending)
+            .onChange((value: string): void => { this.replyText = value; })
+          Button(this.replySending ? '发送中' : (this.sessionLoggedIn ? '回复' : '登录'))
+            .id('live-detail-reply-send').buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minHeight: 44 })
+            .padding({ left: 14, right: 14 }).backgroundColor(accentColorResource(this.themeAccent))
+            .fontColor(onAccentColorResource(this.themeAccent))
+            .enabled(!this.replySending && (!this.sessionLoggedIn || this.replyText.trim().length > 0))
+            .onClick((): void => { this.sendReply(); })
+        }.width('100%').alignItems(VerticalAlign.Center)
+      }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: 14 })
+        .backgroundColor($r('app.color.timeline_surface'))
     }.width('100%').height('100%').backgroundColor($r('app.color.timeline_surface'))
   }
 }

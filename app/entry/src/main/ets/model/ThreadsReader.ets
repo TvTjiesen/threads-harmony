@@ -53,6 +53,12 @@ export interface PublicPost {
   media?: PublicMedia[];
   source?: string;
   repostedBy?: string;
+  userId?: string;
+  likeCount?: number;
+  replyCount?: number;
+  hasLiked?: boolean;
+  isVerified?: boolean;
+  avatarUrl?: string;
 }
 
 export interface PublicPostPage {

@@ -1,11 +1,13 @@
 import { MotionStyle, ThemeAccent, accentColorResource, motionPresetOf, onAccentColorResource } from '../model/AppearanceConfig';
 import { PublicPost, PublicPostPage } from '../model/ThreadsReader';
 import { OfficialAccountFeedPage, OfficialProfilePage, requestOfficialAccountFeed, requestOfficialProfile } from '../model/OfficialThreadsReader';
+import { fetchNativeAccountFeed } from '../model/ThreadsNativeClient';
+import { SESSION_LOGGED_IN_KEY } from '../model/ThreadsSessionManager';
 import { requestDirectThreadsPostsAll } from '../model/ThreadsFederation';
 import { LiveThreadsCard } from './LiveThreadsCard';
 
 type LiveFeedChannel = 'all' | 'threads' | 'mosseri' | 'zuck';
-type LiveFeedSourceMode = 'account' | 'official' | 'federated';
+type LiveFeedSourceMode = 'native_account' | 'account' | 'official' | 'federated';
 
 interface LiveChannelOption {
   id: LiveFeedChannel;
@@ -55,6 +57,8 @@ export struct LiveHomeFeed {
   @Prop likedKeys: string[] = [];
   @Prop savedKeys: string[] = [];
   @Prop localPostCount: number = 0;
+  @Prop actionNotice: string = '';
+  @StorageProp(SESSION_LOGGED_IN_KEY) @Watch('onSessionChanged') private sessionLoggedIn: boolean = false;
   onOpenPost: (post: PublicPost) => void = (_post: PublicPost): void => {};
   onOpenAuthor: (username: string) => void = (_username: string): void => {};
   onToggleLike: (post: PublicPost) => void = (_post: PublicPost): void => {};
@@ -90,6 +94,18 @@ export struct LiveHomeFeed {
 
   private onFollowingChanged(): void {
     if (!this.mounted) { return; }
+    this.requestVersion += 1;
+    this.loading = false;
+    this.refreshing = false;
+    this.posts = [];
+    this.nextCursor = '';
+    this.paginationSource = '';
+    this.loadFeed(false, false);
+  }
+
+  private onSessionChanged(): void {
+    if (!this.mounted) { return; }
+    this.loginDismissed = false;
     this.requestVersion += 1;
     this.loading = false;
     this.refreshing = false;
@@ -143,6 +159,20 @@ export struct LiveHomeFeed {
 
   private async loadAllChannels(current: number): Promise<void> {
     const variant = this.followingOnly ? 'following' : 'for_you';
+    if (this.sessionLoggedIn) {
+      const nativeAccount: OfficialAccountFeedPage = await fetchNativeAccountFeed(variant, '', '');
+      if (current !== this.requestVersion) { return; }
+      if (nativeAccount.posts.length > 0) {
+        this.posts = mergeLiveHomePosts([], nativeAccount.posts, false);
+        this.sourceMode = 'native_account';
+        this.needsLogin = nativeAccount.pagination === 'login_required';
+        this.nextCursor = nativeAccount.nextCursor;
+        this.paginationSource = nativeAccount.paginationSource;
+        this.statusLabel = this.followingOnly ? '已直连账号关注流' : '已直连账号为你流';
+        this.errorNotice = nativeAccount.error;
+        return;
+      }
+    }
     const account: OfficialAccountFeedPage = await requestOfficialAccountFeed(variant, '', '');
     if (current !== this.requestVersion) { return; }
     if (account.posts.length > 0) {
@@ -220,6 +250,27 @@ export struct LiveHomeFeed {
   }
 
   private async loadNextPage(current: number): Promise<void> {
+    if (this.sourceMode === 'native_account') {
+      const variant = this.followingOnly ? 'following' : 'for_you';
+      const page: OfficialAccountFeedPage = await fetchNativeAccountFeed(
+        variant, this.nextCursor, this.paginationSource);
+      if (current !== this.requestVersion) { return; }
+      if (page.error) {
+        this.errorNotice = page.error;
+        if (page.pagination === 'login_required') {
+          this.needsLogin = true;
+          this.nextCursor = '';
+          this.paginationSource = '';
+        }
+        return;
+      }
+      this.posts = mergeLiveHomePosts(this.posts, page.posts, false);
+      this.nextCursor = page.nextCursor;
+      this.paginationSource = page.paginationSource;
+      this.errorNotice = '';
+      this.needsLogin = page.pagination === 'login_required';
+      return;
+    }
     if (this.sourceMode === 'account') {
       const variant = this.followingOnly ? 'following' : 'for_you';
       const page: OfficialAccountFeedPage = await requestOfficialAccountFeed(
@@ -354,7 +405,14 @@ export struct LiveHomeFeed {
             }.padding({ left: 16, right: 16, top: 8, bottom: 8 })
           }.width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
         }
-        if (this.needsLogin && !this.loginDismissed) {
+        if (this.actionNotice.length > 0) {
+          ListItem() {
+            Text(this.actionNotice).id('live-home-action-notice').width('100%').fontSize('13fp')
+              .fontColor($r('app.color.timeline_text_primary')).padding(12).borderRadius(12)
+              .backgroundColor($r('app.color.timeline_surface_muted')).wordBreak(WordBreak.BREAK_WORD)
+          }.padding({ left: 16, right: 16, top: 4, bottom: 4 })
+        }
+        if (this.needsLogin && !this.loginDismissed && !this.sessionLoggedIn) {
           ListItem() {
             this.LoginCard()
           }.padding({ left: 16, right: 16, top: 4, bottom: 8 })

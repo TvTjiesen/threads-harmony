@@ -30,6 +30,11 @@ function loadNativeProjectors() {
     projectNativeThreadDetailJson,
     projectNativeRecommendedUsersJson,
     projectNativeSearchJson,
+    projectNativeFollowListJson,
+    fetchNativeFollowers,
+    fetchNativeFollowing,
+    uploadNativePhotoBytes,
+    mutateNativePublishPhotoPost,
     fetchNativeProfileReplies
   })`, {
     http: { RequestMethod: { GET: 'GET', POST: 'POST' }, HttpDataType: { STRING: 0 }, createHttp: () => ({}) },
@@ -218,6 +223,82 @@ test('native client exports repost and quote mutations with official endpoints a
   assert.match(clientSource, /\[\s*\[\s*'media_id'\s*,\s*cleanId\s*\]\s*\]/);
   assert.match(clientSource, /quoted_post_id\?:\s*string/);
   assert.match(clientSource, /quoted_post_id:\s*cleanQuotedId/);
+  assert.doesNotMatch(clientSource, /\b(?:sessionid|csrftoken|ds_user_id)[ \t]*=/i);
+  assert.doesNotMatch(clientSource, /console\.(?:log|info|warn|error)|hilog\./i);
+});
+
+test('projectNativeFollowListJson projects follower edges with pagination cursor and dedupes users', () => {
+  const { projectNativeFollowListJson } = loadNativeProjectors();
+  const followersPayload = JSON.stringify({
+    data: {
+      user: {
+        followers: {
+          page_info: { has_next_page: true, end_cursor: 'FOLLOW_CURSOR_2' },
+          edges: [
+            { node: { pk: '501', username: 'alice', full_name: 'Alice', follower_count: 12 } },
+            { node: { pk: '501', username: 'alice', full_name: 'Alice', follower_count: 12 } },
+            { node: { pk: '502', username: 'bob', is_verified: true } }
+          ]
+        }
+      }
+    }
+  });
+  const page = projectNativeFollowListJson(followersPayload);
+  assert.equal(page.error, '');
+  assert.equal(page.loginRequired, false);
+  assert.equal(page.hasMore, true);
+  assert.equal(page.nextCursor, 'FOLLOW_CURSOR_2');
+  assert.equal(page.users.length, 2);
+  assert.equal(page.users[0].username, 'alice');
+  assert.equal(page.users[1].username, 'bob');
+  assert.equal(page.users[1].isVerified, true);
+});
+
+test('projectNativeFollowListJson supports following connection and require_login fail-closed', () => {
+  const { projectNativeFollowListJson } = loadNativeProjectors();
+  const followingPayload = JSON.stringify({
+    data: {
+      user: {
+        following: {
+          page_info: { has_next_page: false, end_cursor: 'IGNORED_END' },
+          users: [{ pk: '601', username: 'carol' }]
+        }
+      }
+    }
+  });
+  const following = projectNativeFollowListJson(followingPayload);
+  assert.equal(following.error, '');
+  assert.equal(following.hasMore, false);
+  assert.equal(following.nextCursor, '');
+  assert.equal(following.users.length, 1);
+  assert.equal(following.users[0].username, 'carol');
+
+  const gated = projectNativeFollowListJson(JSON.stringify({ require_login: true }));
+  assert.equal(gated.loginRequired, true);
+  assert.equal(gated.users.length, 0);
+  assert.ok(gated.error.length > 0);
+});
+
+test('native follow, upload, and photo-publish APIs are exported with zero sensitive literals', () => {
+  const loaded = loadNativeProjectors();
+  assert.equal(typeof loaded.projectNativeFollowListJson, 'function');
+  assert.equal(typeof loaded.fetchNativeFollowers, 'function');
+  assert.equal(typeof loaded.fetchNativeFollowing, 'function');
+  assert.equal(typeof loaded.uploadNativePhotoBytes, 'function');
+  assert.equal(typeof loaded.mutateNativePublishPhotoPost, 'function');
+
+  assert.match(clientSource, /export\s+interface\s+NativeFollowListPage\s*\{/);
+  assert.match(clientSource, /export\s+interface\s+NativeUploadResult\s*\{/);
+  assert.match(clientSource, /export\s+function\s+projectNativeFollowListJson\s*\(\s*rawJson:\s*string\s*\)\s*:\s*NativeFollowListPage/);
+  assert.match(clientSource, /export\s+async\s+function\s+fetchNativeFollowers\s*\(\s*userId:\s*string\s*,\s*cursor:\s*string\s*=\s*''\s*\)\s*:\s*Promise<NativeFollowListPage>/);
+  assert.match(clientSource, /export\s+async\s+function\s+fetchNativeFollowing\s*\(\s*userId:\s*string\s*,\s*cursor:\s*string\s*=\s*''\s*\)\s*:\s*Promise<NativeFollowListPage>/);
+  assert.match(clientSource, /export\s+async\s+function\s+uploadNativePhotoBytes\s*\(\s*bytes:\s*ArrayBuffer\s*,\s*mimeType:\s*string\s*=\s*'image\/jpeg'\s*\)\s*:\s*Promise<NativeUploadResult>/);
+  assert.match(clientSource, /export\s+async\s+function\s+mutateNativePublishPhotoPost\s*\(/);
+  assert.match(clientSource, /const\s+DOC_FOLLOWERS\s*=\s*'30512194708369261'/);
+  assert.match(clientSource, /const\s+DOC_FOLLOWING\s*=\s*'29604839382478703'/);
+  assert.match(clientSource, /'\/api\/v1\/media\/configure_to_threads\/'/);
+  assert.match(clientSource, /X-Instagram-Rupload-Params/);
+  assert.match(clientSource, /rupload_igphoto/);
   assert.doesNotMatch(clientSource, /\b(?:sessionid|csrftoken|ds_user_id)[ \t]*=/i);
   assert.doesNotMatch(clientSource, /console\.(?:log|info|warn|error)|hilog\./i);
 });

@@ -3,10 +3,12 @@ import { MotionStyle, ThemeAccent, accentColorResource, onAccentColorResource } 
 import { PublicPost, PublicPostPage } from '../model/ThreadsReader';
 import { OfficialAccountProfilePage, OfficialProfilePage, isOfficialMediaUrl, requestOfficialProfile } from '../model/OfficialThreadsReader';
 import { fetchNativeAuthorPosts, fetchNativeAuthorProfile, mutateNativeFollow, NativeProfileSummary,
-  NativeWriteResult, fetchNativeProfileReplies } from '../model/ThreadsNativeClient';
+  NativeWriteResult, fetchNativeProfileReplies, fetchNativeFollowers, fetchNativeFollowing,
+  NativeFollowListPage, NativeRecommendedUser } from '../model/ThreadsNativeClient';
 import { SESSION_LOGGED_IN_KEY } from '../model/ThreadsSessionManager';
 import { requestDirectThreadsPostsAll } from '../model/ThreadsFederation';
 import { LiveThreadsCard, avatarAccentForHandle, isVerifiedThreadsHandle } from './LiveThreadsCard';
+import { FollowListSheet } from './FollowListSheet';
 
 @Component
 export struct OfficialAuthorSheet {
@@ -22,6 +24,7 @@ export struct OfficialAuthorSheet {
   onToggleSave: (post: PublicPost) => void = (_post: PublicPost): void => {};
   onShare: (post: PublicPost) => void = (_post: PublicPost): void => {};
   onOpenLogin: () => void = (): void => {};
+  onOpenAuthor: (username: string) => void = (_username: string): void => {};
   @StorageProp(SESSION_LOGGED_IN_KEY) @Watch('sessionChanged') private sessionLoggedIn: boolean = false;
   @State private posts: PublicPost[] = [];
   @State private cursor: string = '';
@@ -43,7 +46,16 @@ export struct OfficialAuthorSheet {
   @State private followNotice: string = '';
   @State private originalsOnly: boolean = false;
   @State private repliesSelected: boolean = false;
+  @State private followSheetOpen: boolean = false;
+  @State private followSheetTab: 'followers' | 'following' = 'followers';
+  @State private followUsers: NativeRecommendedUser[] = [];
+  @State private followCursor: string = '';
+  @State private followHasMore: boolean = false;
+  @State private followLoading: boolean = false;
+  @State private followError: string = '';
+  @State private followLoginRequired: boolean = false;
   private requestVersion: number = 0;
+  private followRequestVersion: number = 0;
   private mounted: boolean = false;
 
   aboutToAppear(): void {
@@ -54,15 +66,90 @@ export struct OfficialAuthorSheet {
   aboutToDisappear(): void {
     this.mounted = false;
     this.requestVersion += 1;
+    this.resetFollowSheet();
   }
 
   private usernameChanged(): void {
+    this.resetFollowSheet();
     this.resolvedUserId = this.userId.trim();
     if (this.mounted) { this.loadProfile(false, false); }
   }
 
   private sessionChanged(): void {
+    this.resetFollowSheet();
     if (this.mounted) { this.loadProfile(false, false); }
+  }
+
+  private resetFollowSheet(): void {
+    this.followRequestVersion += 1;
+    this.followSheetOpen = false;
+    this.followSheetTab = 'followers';
+    this.followUsers = [];
+    this.followCursor = '';
+    this.followHasMore = false;
+    this.followLoading = false;
+    this.followError = '';
+    this.followLoginRequired = false;
+  }
+
+  private openFollowSheet(tab: 'followers' | 'following'): void {
+    if (!this.mounted) { return; }
+    this.followSheetTab = tab;
+    this.followSheetOpen = true;
+    this.loadFollowList(false);
+  }
+
+  private async loadFollowList(append: boolean): Promise<void> {
+    if (!this.mounted || !this.followSheetOpen) { return; }
+    if (append && (this.followLoading || !this.followHasMore || !this.followCursor || this.followLoginRequired)) { return; }
+    const targetId: string = (this.resolvedUserId || this.userId).trim();
+    const tab: 'followers' | 'following' = this.followSheetTab;
+    const cursor: string = append ? this.followCursor : '';
+    const current: number = ++this.followRequestVersion;
+    if (!append) {
+      this.followUsers = [];
+      this.followCursor = '';
+      this.followHasMore = false;
+    }
+    this.followError = '';
+    this.followLoginRequired = !this.sessionLoggedIn;
+    this.followLoading = !this.followLoginRequired && targetId.length > 0;
+    if (this.followLoginRequired) { return; }
+    if (!targetId) {
+      this.followError = '暂未获取作者资料，请稍后重试。';
+      return;
+    }
+    try {
+      const page: NativeFollowListPage = tab === 'followers' ?
+        await fetchNativeFollowers(targetId, cursor) : await fetchNativeFollowing(targetId, cursor);
+      if (!this.mounted || !this.followSheetOpen || current !== this.followRequestVersion ||
+        tab !== this.followSheetTab || !this.sessionLoggedIn || targetId !== (this.resolvedUserId || this.userId).trim()) { return; }
+      this.followLoginRequired = page.loginRequired;
+      this.followError = page.error;
+      if (page.loginRequired) {
+        this.followUsers = [];
+        this.followCursor = '';
+        this.followHasMore = false;
+        return;
+      }
+      if (page.error) { return; }
+      const combined: NativeRecommendedUser[] = append ? this.followUsers.slice() : [];
+      const seen: Set<string> = new Set<string>(combined.map<string>((user: NativeRecommendedUser): string => user.userId || user.username));
+      for (const user of page.users) {
+        const key: string = user.userId || user.username;
+        if (!seen.has(key)) { seen.add(key); combined.push(user); }
+      }
+      this.followUsers = combined;
+      this.followCursor = page.hasMore && page.nextCursor !== cursor ? page.nextCursor : '';
+      this.followHasMore = this.followCursor.length > 0;
+    } catch (_error) {
+      if (this.mounted && this.followSheetOpen && current === this.followRequestVersion &&
+        tab === this.followSheetTab && this.sessionLoggedIn && targetId === (this.resolvedUserId || this.userId).trim()) {
+        this.followError = '暂时无法读取列表，请稍后重试。';
+      }
+    } finally {
+      if (this.mounted && current === this.followRequestVersion) { this.followLoading = false; }
+    }
   }
 
   private selectAuthorTab(showReplies: boolean, showOriginals: boolean): void {
@@ -267,6 +354,25 @@ export struct OfficialAuthorSheet {
   }
 
   @Builder
+  FollowListSheetBuilder() {
+    FollowListSheet({ activeTab: this.followSheetTab, users: this.followUsers, loading: this.followLoading,
+      hasMore: this.followHasMore, error: this.followError, loginRequired: this.followLoginRequired,
+      themeAccent: this.themeAccent, motionStyle: this.motionStyle,
+      onSelectTab: (tab: 'followers' | 'following'): void => { this.openFollowSheet(tab); },
+      onLoadMore: (): void => { this.loadFollowList(true); },
+      onRefresh: (): void => { this.loadFollowList(false); },
+      onOpenAuthor: (username: string, _userId: string): void => {
+        this.resetFollowSheet();
+        this.onOpenAuthor(username);
+      },
+      onOpenLogin: (): void => {
+        this.resetFollowSheet();
+        this.onOpenLogin();
+      },
+      onClose: (): void => { this.resetFollowSheet(); } })
+  }
+
+  @Builder
   ProfileHeading() {
     Column({ space: 12 }) {
       Row({ space: 14 }) {
@@ -297,9 +403,17 @@ export struct OfficialAuthorSheet {
       }.width('100%').alignItems(VerticalAlign.Top)
       Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(12), cross: LengthMetrics.vp(8) } }) {
         if (this.profileLoaded) {
-          Text(`${this.followerCount} 位粉丝`).fontSize('14fp').fontWeight(FontWeight.Medium)
-            .padding({ top: 12, bottom: 12 }).fontColor($r('app.color.timeline_text_primary'))
+          Button(`${this.followerCount} 位粉丝`, { type: ButtonType.Normal }).id('official-author-open-followers')
+            .buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minWidth: 48, minHeight: 48 }).padding(8)
+            .fontSize('14fp').fontWeight(FontWeight.Medium).fontColor($r('app.color.timeline_text_primary'))
+            .accessibilityText('查看 @' + this.username + ' 的粉丝')
+            .onClick((): void => { this.openFollowSheet('followers'); })
         }
+        Button('关注中', { type: ButtonType.Normal }).id('official-author-open-following')
+          .buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minWidth: 48, minHeight: 48 }).padding(8)
+          .fontSize('14fp').fontColor($r('app.color.timeline_text_secondary'))
+          .accessibilityText('查看 @' + this.username + ' 关注的人')
+          .onClick((): void => { this.openFollowSheet('following'); })
         if (this.resolvedUserId.length > 0) {
           Button(this.followBusy ? '同步中…' : this.isFollowing ? '已关注' : '关注', { type: ButtonType.Capsule })
             .id('official-author-follow').buttonStyle(ButtonStyleMode.TEXTUAL)
@@ -460,5 +574,9 @@ export struct OfficialAuthorSheet {
           })
       }.width('100%').layoutWeight(1).onRefreshing((): void => { this.loadProfile(false, true); })
     }.width('100%').height('100%').backgroundColor($r('app.color.timeline_surface'))
+      .bindSheet(this.followSheetOpen, this.FollowListSheetBuilder(), {
+        height: SheetSize.LARGE, dragBar: true, backgroundColor: $r('app.color.timeline_surface'),
+        onDisappear: (): void => { this.resetFollowSheet(); }
+      })
   }
 }

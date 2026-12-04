@@ -220,7 +220,7 @@ export struct LiveThreadsCard {
           }
           if ((this.post.media?.length ?? 0) > 0) {
             if (this.post.source === 'threads-public-web' || this.post.source === 'threads-account-web') {
-              OfficialMedia({ items: this.post.media ?? [] })
+              OfficialMedia({ items: this.post.media ?? [], motionStyle: this.motionStyle })
             } else {
               Image(federatedMediaSource(this.post.media?.[0]?.preview || this.post.media?.[0]?.url || '', false,
                 this.post.source ?? 'mastodon.social'))

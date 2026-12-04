@@ -251,6 +251,54 @@ export function postPhotoUri(context: common.UIAbilityContext, key: string): str
   }
 }
 
+export async function readPostPhotoBytes(context: common.UIAbilityContext, key: string): Promise<ArrayBuffer> {
+  if (!isPostPhotoKey(key)) {
+    throw new Error('照片编号无效，无法读取照片。');
+  }
+  const folder = photoFolder(context);
+  const path = `${folder}/${key}`;
+  if (!isDirectory(folder) || !isRegularFile(path)) {
+    throw new Error('照片不存在或已被清理，请重新添加照片后重试。');
+  }
+  let message = '无法读取照片，请重新添加照片后重试。';
+  try {
+    const file = await fileIo.open(path, fileIo.OpenMode.READ_ONLY | fileIo.OpenMode.NOFOLLOW);
+    try {
+      const stat = await fileIo.stat(file.fd);
+      if (!stat.isFile() || !Number.isInteger(stat.size) || stat.size <= 0) {
+        throw new Error(message);
+      }
+      const size = stat.size;
+      if (size > MAX_OUTPUT_BYTES) {
+        message = '照片数据超过 6 MiB，请重新选择较小的照片。';
+        throw new Error(message);
+      }
+      const data = new ArrayBuffer(size);
+      const output = new Uint8Array(data);
+      const chunk = new ArrayBuffer(Math.min(size, 256 * 1024));
+      const bytes = new Uint8Array(chunk);
+      let offset = 0;
+      while (offset < size) {
+        const length = Math.min(chunk.byteLength, size - offset);
+        const read = await fileIo.read(file.fd, chunk, { length: length });
+        if (read <= 0 || read > length) {
+          throw new Error(message);
+        }
+        output.set(bytes.subarray(0, read), offset);
+        offset += read;
+      }
+      if (await fileIo.read(file.fd, chunk, { length: 1 }) !== 0) {
+        throw new Error(message);
+      }
+      return data;
+    } finally {
+      await fileIo.close(file);
+    }
+  } catch (_error) {
+    throw new Error(message);
+  }
+}
+
 export function discardPostPhoto(context: common.UIAbilityContext, key: string): void {
   if (!isPostPhotoKey(key)) {
     return;

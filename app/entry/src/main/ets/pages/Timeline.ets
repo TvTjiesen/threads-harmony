@@ -9,7 +9,7 @@ import { canPublishThread, decodeLibrary, decodePostDraft, emptyLibrary, encodeL
   updateLibrary } from '../model/LocalLibrary';
 import { SavedDraftItem, decodeDraftBox, encodeDraftBox, upsertDraftItem, removeDraftItem } from '../model/DraftBoxStore';
 import { ThreadPartPicker } from '../components/ThreadPartPicker';
-import { discardPostPhoto, pickPostPhotos, postPhotoUri } from '../model/PostPhotoStore';
+import { discardPostPhoto, pickPostPhotos, postPhotoUri, readPostPhotoBytes } from '../model/PostPhotoStore';
 import { PhotoViewer, PostGallery, PostPhoto } from '../components/PostPhoto';
 import { discardPostVideo, pickPostVideo, postVideoPosterUri, postVideoUri } from '../model/PostVideoStore';
 import { PostVideo, PostVideoPlayer } from '../components/PostVideo';
@@ -33,7 +33,8 @@ import { PublicPost } from '../model/ThreadsReader';
 import { clearThreadsSession, SESSION_FOLLOWER_COUNT_KEY, SESSION_LOGGED_IN_KEY, SESSION_USERNAME_KEY,
   syncThreadsSessionFromWebView } from '../model/ThreadsSessionManager';
 import { ensureNativeSessionProfile, mutateNativeLike, mutateNativeRepost, mutateNativeQuotePost,
-  mutateNativePublishTextPost, mutateNativePublishThread, NativeWriteResult } from '../model/ThreadsNativeClient';
+  mutateNativePublishTextPost, mutateNativePublishPhotoPost, uploadNativePhotoBytes,
+  NativeWriteResult, NativeUploadResult } from '../model/ThreadsNativeClient';
 import { accentColorResource, MotionStyle, motionPresetOf, normalizeMotionStyle, normalizeThemeAccent,
   normalizeThemeMode, onAccentColorResource, ThemeAccent, ThemeMode, THEME_MODE_KEY, THEME_ACCENT_KEY,
   MOTION_STYLE_KEY } from '../model/AppearanceConfig';
@@ -81,6 +82,11 @@ enum DraftDecision {
 }
 
 interface DemoReply extends ConversationReply {}
+
+interface PublishSegment {
+  body: string;
+  photoKeys: string[];
+}
 
 const SAMPLE_REPLIES: DemoReply[] = [
   { id: 's1', postId: 'p1', author: '周末书架', body: '喜欢这种无目的的散步，回来时连熟悉的街道都不太一样了。', local: false },
@@ -1031,37 +1037,70 @@ struct Timeline {
       this.publishThreadsMessage = '请先登录 Threads 账号后再发布。';
       return;
     }
-    const parts: string[] = [this.previewBody.trim()];
-    for (const seg of this.previewContinuation) {
-      if (seg.body.trim().length > 0) { parts.push(seg.body.trim()); }
+    const segments: PublishSegment[] = [];
+    const first: PublishSegment = { body: this.previewBody.trim(), photoKeys: this.previewPhotoKeys.slice() };
+    segments.push(first);
+    for (const part of this.previewContinuation) {
+      const keys: string[] = part.photoKeys?.slice() ?? [];
+      const body: string = part.body.trim();
+      if (body.length > 0 || keys.length > 0) {
+        segments.push({ body: body, photoKeys: keys });
+      }
+    }
+    if (first.body.length === 0 && first.photoKeys.length === 0) {
+      this.publishThreadsMessage = '请先填写正文或添加图片后再发布。';
+      return;
+    }
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+    if (context === undefined) {
+      this.publishThreadsMessage = '无法获取应用上下文，发布未能开始，草稿内容仍完整保留。';
+      return;
     }
     this.publishingToThreads = true;
     this.publishThreadsMessage = '';
     try {
       const quotedTargetPost: PublicPost | undefined = this.quotedTargetPost;
-      let res: NativeWriteResult;
-      if (quotedTargetPost !== undefined) {
-        res = await mutateNativeQuotePost(parts[0], quotedTargetPost.id);
-        for (let index: number = 1; res.ok && index < parts.length; index += 1) {
-          if (!res.id) {
-            this.publishThreadsMessage = '引用首段已发布，但未返回帖子编号，后续段落仍保留在草稿中。';
+      let parentId: string = '';
+      for (let index: number = 0; index < segments.length; index += 1) {
+        const seg: PublishSegment = segments[index];
+        const isFirst: boolean = index === 0;
+        let res: NativeWriteResult;
+        if (seg.photoKeys.length > 0) {
+          let upload: NativeUploadResult;
+          try {
+            const bytes: ArrayBuffer = await readPostPhotoBytes(context, seg.photoKeys[0]);
+            upload = await uploadNativePhotoBytes(bytes, 'image/jpeg');
+          } catch (error) {
+            this.publishThreadsMessage = error instanceof Error ? error.message : '读取或上传照片失败，草稿内容仍完整保留。';
             return;
           }
-          res = await mutateNativePublishTextPost(parts[index], res.id);
+          if (!upload.ok) {
+            this.publishThreadsMessage = upload.error || '照片上传失败，草稿内容仍完整保留。';
+            return;
+          }
+          const quotedPostId: string = isFirst && quotedTargetPost !== undefined ? quotedTargetPost.id : '';
+          res = await mutateNativePublishPhotoPost(seg.body, upload.uploadId, parentId, quotedPostId);
+        } else if (isFirst && quotedTargetPost !== undefined) {
+          res = await mutateNativeQuotePost(seg.body, quotedTargetPost.id);
+        } else {
+          res = await mutateNativePublishTextPost(seg.body, parentId);
         }
-      } else {
-        res = await mutateNativePublishThread(parts);
+        if (!res.ok) {
+          this.publishThreadsMessage = res.error || '发布失败，草稿内容仍完整保留。';
+          return;
+        }
+        if (res.id.trim().length === 0) {
+          this.publishThreadsMessage = '已发布部分内容，但未返回帖子编号，后续段落仍保留在草稿中。';
+          return;
+        }
+        parentId = res.id;
       }
-      if (res.ok) {
-        this.quotedTargetPost = undefined;
-        this.publishThreadsMessage = '';
-        this.liveActionNotice = '串文已发布到你的 Threads 账号。';
-        this.selectedTab = ShellTab.Home;
-        this.closePostPreview();
-        this.leaveComposer();
-      } else {
-        this.publishThreadsMessage = res.error;
-      }
+      this.quotedTargetPost = undefined;
+      this.publishThreadsMessage = '';
+      this.liveActionNotice = '串文已发布到你的 Threads 账号。';
+      this.selectedTab = ShellTab.Home;
+      this.closePostPreview();
+      this.leaveComposer();
     } catch (_error) {
       this.publishThreadsMessage = '发布失败，草稿内容仍完整保留。';
     } finally {
@@ -2656,6 +2695,7 @@ struct Timeline {
           onToggleLike: (item: PublicPost) => this.toggleLiveLike(item),
           onToggleSave: (item: PublicPost) => this.toggleLiveSave(item),
           onShare: (item: PublicPost) => this.shareOfficialPost(item),
+          onOpenAuthor: (username: string) => this.openOfficialAuthor(username),
           onOpenLogin: () => { this.openWeb(true); }
         })
       }.hideTitleBar(true).backgroundColor($r('app.color.timeline_surface'))
@@ -2806,6 +2846,7 @@ struct Timeline {
       items: () => { this.ProfileItems() }, onMode: (value: number) => { this.libraryMode = value; },
       onEdit: () => { this.openIdentity(); }, onCompose: () => this.openComposer(), onSettings: () => this.openSettings(),
       onWeb: () => { this.openWeb(); }, onOpenAppearance: () => { this.appearanceSheetOpen = true; },
+      onOpenAuthor: (username: string) => this.openOfficialAuthor(username),
       onSignOut: () => { this.signOutThreads(); } })
   }
 

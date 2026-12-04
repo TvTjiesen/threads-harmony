@@ -1,16 +1,16 @@
 # 项目状态
 
-## 当前状态快照（2026-12-04 · 成熟消费级 App 路线 · Wave 4 转发引用 / 个人与作者回复 Tab / 多草稿箱 / 看图分享保存落地）
+## 当前状态快照（2026-12-04 · 成熟消费级 App 路线 · Wave 5 图文上传发帖 / 粉丝与关注列表双向面板 / 看图 Hero 动效落地）
 
-- **唯一有效分支与基线**：`threads-protocol-capture`（工作树 `C:\tmp\threads-protocol-capture`，按「完全成熟可交付消费级 HarmonyOS Threads App」口径，当前真实总进度 **76%**）。
-- **本轮实证落地（签名 HAP `2,886,358 B` 实机验收通过，SHA-256 `347E826B...`）**：
-  - ✅ **真实转发 / 引用发帖闭环（Wave 4A + 4D · CodeArts + 星驰）**：[ThreadsNativeClient.ets](app/entry/src/main/ets/model/ThreadsNativeClient.ets) 新增 `mutateNativeRepost` 与 `mutateNativeQuotePost`；[LiveThreadsCard.ets](app/entry/src/main/ets/components/LiveThreadsCard.ets)、[LiveHomeFeed.ets](app/entry/src/main/ets/components/LiveHomeFeed.ets) 与 [Timeline.ets](app/entry/src/main/ets/pages/Timeline.ets) 全链路接通转发乐观切换+失败自动回滚、引用发帖可取消提示条与多段串文接续发布。
-  - ✅ **个人中心与作者页真实「回复」Tab（Wave 4B · 星驰）**：[LibraryHub.ets](app/entry/src/main/ets/components/LibraryHub.ets) 新增「我的串文 / 我的回复」分段切换与独立刷新分页；[OfficialAuthorSheet.ets](app/entry/src/main/ets/components/OfficialAuthorSheet.ets) 新增作者「回复」Tab 与未登录引导，直连 HAR 核实 `fetchNativeProfileReplies`（`29152436651093921`）。
-  - ✅ **多草稿箱（20 条持久化）+ 全屏看图分享/保存（Wave 4C + 4D · Casa-Sol + 星驰）**：新增严格 ArkTS 模型 [DraftBoxStore.ets](app/entry/src/main/ets/model/DraftBoxStore.ets) 与单测 [draft-box-store.test.mjs](tools/draft-box-store.test.mjs) 并接入 Composer（存入/切换/载入/删除，Preferences 持久化）；[OfficialMedia.ets](app/entry/src/main/ets/components/OfficialMedia.ets) 全屏看图底栏新增零新增权限的「复制原图链接」与缓存拉图「分享 / 保存」系统分享面板。
-  - ✅ **全量验证与零凭据门禁**：全仓 Node 回归 **404/404 PASS**（本轮 +10 项全绿）、`release-readiness-check` **8/8 PASS**、`CompileArkTS` 一次 0 Error（签名 HAP `2,886,358 B`）；API 26 模拟器 `ThreadsUpgradeScratch` 装机通过 `device-smoke --ui` **7/7 PASS**、实机 `hilog` 脱敏审计 **PASS**。
-- **距离「完全成熟可交付 App」的剩余缺口（24%）**：
-  1. **真实已登录账号真机终验**：在 MatePad Edge / Pura X View 端内完成真实账号登录，实测直连为你/关注流、全站搜索、推荐创作者、回复 Tab、真实通知以及点赞/转发/引用/关注/回复/发帖写接口的线上回包；
-  2. **图文 / 视频发帖上传 + Hero 共享转场动效**：补齐带图/视频发帖上传协议与卡片到全屏看图的共享元素过渡动效；
+- **唯一有效分支与基线**：`threads-protocol-capture`（工作树 `C:\tmp\threads-protocol-capture`，按「完全成熟可交付消费级 HarmonyOS Threads App」口径，当前真实总进度 **81%**）。
+- **本轮实证落地（签名 HAP `3,038,997 B` 严格真装验收通过，SHA-256 `7DF0CB7E...1C7`）**：
+  - ✅ **图文上传发帖全链路闭环（Wave 5A + 5D-2 · CodeArts）**：[ThreadsNativeClient.ets](app/entry/src/main/ets/model/ThreadsNativeClient.ets) 新增 `uploadNativePhotoBytes`（`rupload_igphoto`，零敏感字面量、严格校验 `https://www.threads.com/` 与 1B..15MiB）与 `mutateNativePublishPhotoPost`（`/api/v1/media/configure_to_threads/`）；[PostPhotoStore.ets](app/entry/src/main/ets/model/PostPhotoStore.ets) 新增沙箱字节读取 `readPostPhotoBytes`；[Timeline.ets](app/entry/src/main/ets/pages/Timeline.ets) `publishPreviewToThreads` 完整打通纯文/纯图/图文/引用多段串帖上传发布，任一环节失败完整保留草稿。
+  - ✅ **粉丝 / 关注中列表面板与双向作者跳转（Wave 5A + 5C + 5D-1 · CodeArts + Casa-Sol + 星驰）**：[ThreadsNativeClient.ets](app/entry/src/main/ets/model/ThreadsNativeClient.ets) 新增 HAR 核实 `fetchNativeFollowers`（`30512194708369261`）与 `fetchNativeFollowing`（`29604839382478703`）及纯函数解析器 `projectNativeFollowListJson`；新建消费级可复用组件 [FollowListSheet.ets](app/entry/src/main/ets/components/FollowListSheet.ets) 与单测 [follow-list-sheet.test.mjs](tools/follow-list-sheet.test.mjs)，并接入 [LibraryHub.ets](app/entry/src/main/ets/components/LibraryHub.ets) 与 [OfficialAuthorSheet.ets](app/entry/src/main/ets/components/OfficialAuthorSheet.ets)（防竞态分页去重、重试、登录引导与作者跳转）。
+  - ✅ **看图 Hero 平滑过渡与详情互动摘要（Wave 5B + 5D-1 · 星驰）**：[OfficialMedia.ets](app/entry/src/main/ets/components/OfficialMedia.ets) 新增全屏淡入轻缩放与缩放过渡动画（跟随 `motionPresetOf(this.motionStyle).durationMs` 与 `Curve.Friction`，零 0.5x 加速）并补齐关闭/复制/分享按压反馈；[LiveThreadsCard.ets](app/entry/src/main/ets/components/LiveThreadsCard.ets) 透传 `motionStyle`；[OfficialThreadDetail.ets](app/entry/src/main/ets/components/OfficialThreadDetail.ets) 新增跟随主题色的点赞/回复数/相对时间摘要与回复平滑过渡。
+  - ✅ **全量验证与零凭据门禁**：全仓 Node 回归 **416/416 PASS**（本轮 +12 项全绿）、`release-readiness-check` **8/8 PASS**、`CompileArkTS` 0 Error（签名 HAP `3,038,997 B`）；API 26 模拟器 `ThreadsUpgradeScratch` 严格校验 `install bundle successfully` 后通过 `device-smoke --ui` **7/7 PASS**、实机 `hilog` 脱敏审计 **PASS**（0 凭据泄露）。
+- **距离「完全成熟可交付 App」的剩余缺口（19%）**：
+  1. **真实已登录账号真机终验**：在 MatePad Edge / Pura X View（或已配好代理的 `ThreadsUpgradeScratch`）端内使用新移动端 Chrome UA 完成真实账号登录，实测直连为你/关注流、全站搜索、推荐创作者、粉丝/关注列表、回复 Tab、真实通知以及点赞/转发/引用/关注/回复/图文发帖写接口的线上回包，按实测反馈微调字段映射；
+  2. **多图轮播发帖与交互精修**：扩展单段多图（`carousel`）上传与高刷滚动手感细节；
   3. **真机多端精修与正式发版**：MatePad Edge（多窗/键鼠）与 Pura X View（阔直板主用机）DevEco Profiler 官方 Launch/Frame/Memory 基线采样与 Release 交付包。
 - **设备口径**：主用日用目标为 **Pura X View**（阔直板手机，折叠/外屏验收不适用），副屏宽窗/多窗/键鼠目标为 **MatePad Edge**（API 26）。
 

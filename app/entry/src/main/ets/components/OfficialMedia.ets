@@ -3,6 +3,7 @@ import { systemShare } from '@kit.ShareKit';
 import { common } from '@kit.AbilityKit';
 import { fileIo, fileUri } from '@kit.CoreFileKit';
 import { http } from '@kit.NetworkKit';
+import { MotionStyle, motionPresetOf } from '../model/AppearanceConfig';
 import { PublicMedia } from '../model/ThreadsReader';
 import { isOfficialMediaUrl, officialMediaSource } from '../model/OfficialThreadsReader';
 
@@ -10,12 +11,14 @@ import { isOfficialMediaUrl, officialMediaSource } from '../model/OfficialThread
 struct OfficialImageFrame {
   @Prop uri: string = '';
   @Prop label: string = '';
+  @Prop motionStyle: MotionStyle = 'fluid';
   @State private failed: boolean = false;
   @State private loaded: boolean = false;
   @State private previewOpen: boolean = false;
   @State private previewScale: number = 1;
   @State private mediaHint: string = '';
   @State private shareBusy: boolean = false;
+  @State private pressedControl: string = '';
   private mounted: boolean = false;
 
   aboutToAppear(): void { this.mounted = true; }
@@ -27,6 +30,16 @@ struct OfficialImageFrame {
   }
 
   private togglePreviewZoom(): void { this.previewScale = this.previewScale > 1 ? 1 : 2.2; }
+
+  private previewTransition(): TransitionEffect {
+    return TransitionEffect.opacity(0).combine(TransitionEffect.scale({ x: 0.98, y: 0.98 }))
+      .animation({ duration: motionPresetOf(this.motionStyle).durationMs, curve: Curve.Friction });
+  }
+
+  private controlTouch(control: string, event: TouchEvent): void {
+    if (event.type === TouchType.Down) { this.pressedControl = control; }
+    if (event.type === TouchType.Up || event.type === TouchType.Cancel) { this.pressedControl = ''; }
+  }
 
   private async copyOriginalLink(sharedFallback: boolean = false): Promise<void> {
     try {
@@ -92,27 +105,54 @@ struct OfficialImageFrame {
   FullscreenPreview() {
     Stack() {
       Image(officialMediaSource(this.uri)).width('100%').height('100%').objectFit(ImageFit.Contain)
-        .scale({ x: this.previewScale, y: this.previewScale }).accessibilityText(this.label || '全屏图片预览')
-        .gesture(PinchGesture().onActionUpdate((event: GestureEvent) => { this.previewScale = Math.min(3, Math.max(1, event.scale)); }))
-        .gesture(TapGesture({ count: 2 }).onAction(() => this.togglePreviewZoom()))
-      Button('关闭').id('official-preview-close').width(48).height(48).position({ x: '88%', y: 32 })
-        .accessibilityText('关闭全屏图片预览').onClick(() => { this.previewOpen = false; this.previewScale = 1; })
+        .scale({ x: this.previewScale, y: this.previewScale })
+        .animation({ duration: motionPresetOf(this.motionStyle).durationMs, curve: Curve.Friction })
+        .accessibilityText(this.label || '全屏图片预览')
+        .gesture(PinchGesture().onActionUpdate((event: GestureEvent): void => { this.previewScale = Math.min(3, Math.max(1, event.scale)); }))
+        .gesture(TapGesture({ count: 2 }).onAction((): void => { this.togglePreviewZoom(); }))
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.xmark')).fontSize('18vp').fontColor([Color.White])
+      }.id('official-preview-close').width(48).height(48).align(Alignment.TopEnd)
+        .margin({ top: 32, right: 16 }).buttonStyle(ButtonStyleMode.TEXTUAL)
+        .backgroundColor('#B31C1C1E').border({ width: 1, color: '#33FFFFFF' }).stateEffect(true)
+        .scale({ x: this.pressedControl === 'close' ? 0.94 : 1, y: this.pressedControl === 'close' ? 0.94 : 1 })
+        .animation({ duration: motionPresetOf(this.motionStyle).durationMs, curve: Curve.Friction })
+        .onTouch((event: TouchEvent): void => { this.controlTouch('close', event); })
+        .accessibilityText('关闭全屏图片预览').onClick((): void => { this.previewOpen = false; })
       Column({ space: 8 }) {
-        Text('1 / 1').id('official-preview-page').fontSize('14fp').fontColor(Color.White)
+        Text('1 / 1').id('official-preview-page').fontSize('12fp').fontWeight(FontWeight.Medium)
+          .fontColor('#CCFFFFFF').padding({ bottom: 4 })
         Row({ space: 12 }) {
           Button('复制原图链接').id('official-media-copy').constraintSize({ minHeight: 48 })
+            .layoutWeight(1).buttonStyle(ButtonStyleMode.TEXTUAL).fontSize('14fp').fontWeight(FontWeight.Medium)
+            .fontColor(Color.White).backgroundColor('#26FFFFFF').borderRadius(24)
+            .border({ width: 1, color: '#33FFFFFF' }).padding({ left: 12, right: 12 }).stateEffect(true)
+            .scale({ x: this.pressedControl === 'copy' ? 0.96 : 1, y: this.pressedControl === 'copy' ? 0.96 : 1 })
+            .animation({ duration: motionPresetOf(this.motionStyle).durationMs, curve: Curve.Friction })
+            .onTouch((event: TouchEvent): void => { this.controlTouch('copy', event); })
             .accessibilityText('复制官方原图链接').onClick(() => { this.copyOriginalLink(); })
           Button(this.shareBusy ? '准备图片…' : '分享 / 保存').id('official-media-share')
             .constraintSize({ minHeight: 48 }).enabled(!this.shareBusy)
+            .layoutWeight(1).buttonStyle(ButtonStyleMode.TEXTUAL).fontSize('14fp').fontWeight(FontWeight.Medium)
+            .fontColor(Color.Black).backgroundColor(Color.White).borderRadius(24)
+            .padding({ left: 12, right: 12 }).stateEffect(true).opacity(this.shareBusy ? 0.6 : 1)
+            .scale({ x: this.pressedControl === 'share' ? 0.96 : 1, y: this.pressedControl === 'share' ? 0.96 : 1 })
+            .animation({ duration: motionPresetOf(this.motionStyle).durationMs, curve: Curve.Friction })
+            .onTouch((event: TouchEvent): void => { this.controlTouch('share', event); })
             .accessibilityText('通过系统分享或保存原图').onClick(() => { this.shareOriginalImage(); })
         }.justifyContent(FlexAlign.Center).width('100%')
         if (this.mediaHint) {
-          Text(this.mediaHint).id('official-media-hint').fontSize('14fp').fontColor(Color.White)
+          Text(this.mediaHint).id('official-media-hint').width('100%').fontSize('12fp').fontColor('#CCFFFFFF')
+            .textAlign(TextAlign.Center)
+            .transition(TransitionEffect.opacity(0).combine(TransitionEffect.translate({ y: 6 }))
+              .animation({ duration: motionPresetOf(this.motionStyle).durationMs, curve: Curve.Friction }))
             .accessibilityText(this.mediaHint)
         }
-      }.width('100%').padding({ left: 12, right: 12, top: 8, bottom: 24 })
-        .backgroundColor('#CC000000').align(Alignment.Bottom)
+      }.width('100%').padding({ left: 20, right: 20, top: 16, bottom: 28 })
+        .backgroundColor('#D9161618').borderRadius({ topLeft: 24, topRight: 24 }).align(Alignment.Bottom)
     }.width('100%').height('100%').backgroundColor(Color.Black)
+      .transition(this.previewTransition())
+      .animation({ duration: motionPresetOf(this.motionStyle).durationMs, curve: Curve.Friction })
   }
 
   build() {
@@ -124,7 +164,10 @@ struct OfficialImageFrame {
           .onError(() => { this.imageFailed(); })
           .onComplete((event) => { this.imageCompleted(event?.loadingStatus); })
           .onClick(() => { this.previewOpen = true; this.previewScale = 1; })
-          .bindContentCover(this.previewOpen, this.FullscreenPreview())
+          .bindContentCover(this.previewOpen, this.FullscreenPreview(), {
+            transition: this.previewTransition(),
+            onDisappear: (): void => { this.previewOpen = false; this.previewScale = 1; this.pressedControl = ''; }
+          })
       } else {
         Text('图片暂时无法加载').id('official-image-error').fontColor($r('app.color.timeline_text_secondary'))
       }
@@ -135,6 +178,7 @@ struct OfficialImageFrame {
 @Component
 export struct OfficialMedia {
   @Prop @Watch('itemsChanged') items: PublicMedia[] = [];
+  @Prop motionStyle: MotionStyle = 'fluid';
   @StorageProp('timelineAppForeground') @Watch('foregroundChanged') private foreground: boolean = false;
   @State private activeIndex: number = 0;
   @State private playRequested: boolean = false;
@@ -182,7 +226,7 @@ export struct OfficialMedia {
       Column({ space: 8 }) {
         ForEach(this.current(), (media: PublicMedia) => {
           if (media.kind === 'image') {
-            OfficialImageFrame({ uri: media.url, label: media.description })
+            OfficialImageFrame({ uri: media.url, label: media.description, motionStyle: this.motionStyle })
           } else if (media.kind === 'video') {
             if (this.playRequested && !this.videoFailed && this.foreground && isOfficialMediaUrl(media.url)) {
               Video({ src: officialMediaSource(media.url), controller: this.player }).id('official-native-video')
@@ -195,7 +239,7 @@ export struct OfficialMedia {
                 .fontColor($r('app.color.timeline_text_secondary'))
             } else {
               if (media.preview) {
-                OfficialImageFrame({ uri: media.preview, label: media.description || '视频封面' })
+                OfficialImageFrame({ uri: media.preview, label: media.description || '视频封面', motionStyle: this.motionStyle })
               }
               if (this.videoFailed) {
                 Text('视频暂时无法播放，可重试。').id('official-video-error')

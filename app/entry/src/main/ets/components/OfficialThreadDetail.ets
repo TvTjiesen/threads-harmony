@@ -1,10 +1,10 @@
-import { MotionStyle, ThemeAccent, accentColorResource, onAccentColorResource } from '../model/AppearanceConfig';
+import { MotionStyle, ThemeAccent, accentColorResource, motionPresetOf, onAccentColorResource } from '../model/AppearanceConfig';
 import { PublicDiscussion, PublicPost } from '../model/ThreadsReader';
 import { OfficialPagination, OfficialPostPage, requestOfficialPost } from '../model/OfficialThreadsReader';
 import { fetchNativeThreadDetail, mutateNativePublishTextPost, NativeWriteResult } from '../model/ThreadsNativeClient';
 import { SESSION_LOGGED_IN_KEY, SESSION_USERNAME_KEY } from '../model/ThreadsSessionManager';
 import { requestDirectThreadsDiscussionFromNode } from '../model/ThreadsFederation';
-import { LiveThreadsCard } from './LiveThreadsCard';
+import { LiveThreadsCard, formatThreadsRelativeTime } from './LiveThreadsCard';
 
 const OFFICIAL_DETAIL_SKELETON_IDS: number[] = [1, 2, 3];
 
@@ -28,6 +28,8 @@ export struct OfficialThreadDetail {
   @State private replyText: string = '';
   @State private replySending: boolean = false;
   @State private replyNotice: string = '';
+  @State private replySucceeded: boolean = false;
+  @State private publishedReplyCount: number = 0;
   @StorageProp(SESSION_LOGGED_IN_KEY) private sessionLoggedIn: boolean = false;
   @StorageProp(SESSION_USERNAME_KEY) private sessionUsername: string = '';
   private requestVersion: number = 0;
@@ -35,6 +37,17 @@ export struct OfficialThreadDetail {
   aboutToAppear(): void { this.loadDiscussion(); }
 
   aboutToDisappear(): void { this.requestVersion += 1; }
+
+  private summaryLikeCount(): number {
+    const base: number = this.post.likeCount ?? 0;
+    const liked: boolean = this.likedKeys.includes(this.post.id);
+    const delta: number = liked === (this.post.hasLiked === true) ? 0 : (liked ? 1 : -1);
+    return Math.max(0, base + delta);
+  }
+
+  private summaryReplyCount(): number {
+    return Math.max(0, (this.post.replyCount ?? 0) + this.publishedReplyCount, this.replies.length);
+  }
 
   private async loadDiscussion(): Promise<void> {
     const current: number = ++this.requestVersion;
@@ -89,6 +102,7 @@ export struct OfficialThreadDetail {
     if (text.length === 0) { return; }
     this.replySending = true;
     this.replyNotice = '';
+    this.replySucceeded = false;
     try {
       const res: NativeWriteResult = await mutateNativePublishTextPost(text, this.post.id);
       if (res.ok) {
@@ -102,7 +116,9 @@ export struct OfficialThreadDetail {
           source: 'threads-account-web'
         };
         this.replies = [created, ...this.replies];
+        this.publishedReplyCount += 1;
         this.replyText = '';
+        this.replySucceeded = true;
         this.replyNotice = '回复已同步发布到 Threads。';
       } else {
         this.replyNotice = res.error;
@@ -112,6 +128,29 @@ export struct OfficialThreadDetail {
     } finally {
       this.replySending = false;
     }
+  }
+
+  @Builder
+  InteractionSummary() {
+    Row({ space: 12 }) {
+      Row({ space: 5 }) {
+        SymbolGlyph($r('sys.symbol.heart')).fontSize('14vp')
+          .fontColor([accentColorResource(this.themeAccent)]).accessibilityLevel('no')
+        Text(`${this.summaryLikeCount()} 赞`).id('live-detail-summary-likes')
+          .fontSize('12fp').fontWeight(FontWeight.Medium).fontColor(accentColorResource(this.themeAccent))
+      }.alignItems(VerticalAlign.Center)
+      Row({ space: 5 }) {
+        SymbolGlyph($r('sys.symbol.message')).fontSize('14vp')
+          .fontColor([accentColorResource(this.themeAccent)]).accessibilityLevel('no')
+        Text(`${this.summaryReplyCount()} 回复`).id('live-detail-summary-replies')
+          .fontSize('12fp').fontWeight(FontWeight.Medium).fontColor(accentColorResource(this.themeAccent))
+      }.alignItems(VerticalAlign.Center)
+      Text(formatThreadsRelativeTime(this.post.timestamp) || '时间未知').id('live-detail-summary-time')
+        .layoutWeight(1).fontSize('12fp').textAlign(TextAlign.End)
+        .fontColor($r('app.color.timeline_text_secondary'))
+    }.id('live-detail-summary').width('100%').alignItems(VerticalAlign.Center)
+      .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+      .backgroundColor($r('app.color.timeline_surface_muted')).borderRadius(14)
   }
 
   @Builder
@@ -171,11 +210,14 @@ export struct OfficialThreadDetail {
       Divider().strokeWidth(0.5).color($r('app.color.timeline_border'))
       List({ space: 8 }) {
         ListItem() {
-          LiveThreadsCard({ post: this.post, themeAccent: this.themeAccent, motionStyle: this.motionStyle,
-            liked: this.likedKeys.includes(this.post.id), saved: this.savedKeys.includes(this.post.id),
-            showThreadRail: this.replies.length > 0, inDetail: true,
-            onOpenAuthor: this.onOpenAuthor, onToggleLike: this.onToggleLike,
-            onToggleSave: this.onToggleSave, onShare: this.onShare })
+          Column({ space: 4 }) {
+            LiveThreadsCard({ post: this.post, themeAccent: this.themeAccent, motionStyle: this.motionStyle,
+              liked: this.likedKeys.includes(this.post.id), saved: this.savedKeys.includes(this.post.id),
+              showThreadRail: this.replies.length > 0, inDetail: true,
+              onOpenAuthor: this.onOpenAuthor, onToggleLike: this.onToggleLike,
+              onToggleSave: this.onToggleSave, onShare: this.onShare })
+            this.InteractionSummary()
+          }.width('100%').alignItems(HorizontalAlign.Start)
         }
         ListItem() {
           Column({ space: 8 }) {
@@ -200,7 +242,8 @@ export struct OfficialThreadDetail {
               liked: this.likedKeys.includes(item.id), saved: this.savedKeys.includes(item.id),
               inDetail: true, onOpenAuthor: this.onOpenAuthor, onToggleLike: this.onToggleLike,
               onToggleSave: this.onToggleSave, onShare: this.onShare })
-          }
+          }.transition(TransitionEffect.opacity(0).combine(TransitionEffect.translate({ y: 10 }))
+            .animation({ duration: motionPresetOf(this.motionStyle).durationMs, curve: Curve.Friction }))
         }, (item: PublicPost): string => item.id + ':' + item.permalink)
       }.id('live-detail-list').width('100%').layoutWeight(1)
         .padding({ left: 16, right: 16, bottom: 12 }).scrollBar(BarState.Auto)
@@ -208,7 +251,11 @@ export struct OfficialThreadDetail {
       Column({ space: 6 }) {
         if (this.replyNotice.length > 0) {
           Text(this.replyNotice).id('live-detail-reply-notice').width('100%').fontSize('12fp')
-            .fontColor($r('app.color.timeline_text_secondary'))
+            .fontColor(this.replySucceeded ? accentColorResource(this.themeAccent) : $r('app.color.timeline_text_secondary'))
+            .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+            .backgroundColor($r('app.color.timeline_surface_muted')).borderRadius(12)
+            .transition(TransitionEffect.opacity(0).combine(TransitionEffect.translate({ y: 6 }))
+              .animation({ duration: motionPresetOf(this.motionStyle).durationMs, curve: Curve.Friction }))
         }
         Row({ space: 8 }) {
           TextInput({ text: this.replyText,

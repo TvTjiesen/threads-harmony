@@ -20,6 +20,8 @@ const DOC_ACTIVITY_FEED = '28312166835125938';
 const DOC_RECOMMENDED_USERS = '29472718622323157';
 const DOC_SEARCH_RESULTS = '28768213336137323';
 const DOC_PROFILE_REPLIES = '29152436651093921';
+const DOC_FOLLOWERS = '30512194708369261';
+const DOC_FOLLOWING = '29604839382478703';
 
 export interface BootstrapTokens {
   lsd: string;
@@ -80,6 +82,21 @@ export interface NativeWriteResult {
   loginRequired: boolean;
 }
 
+export interface NativeFollowListPage {
+  users: NativeRecommendedUser[];
+  nextCursor: string;
+  hasMore: boolean;
+  error: string;
+  loginRequired: boolean;
+}
+
+export interface NativeUploadResult {
+  ok: boolean;
+  uploadId: string;
+  error: string;
+  loginRequired: boolean;
+}
+
 interface RawMediaCandidate {
   url?: string;
 }
@@ -98,6 +115,16 @@ interface RawCarouselItem {
   accessibility_caption?: string;
 }
 
+interface RawFollowEdge {
+  node?: RawUser;
+}
+
+interface RawFollowConnection {
+  edges?: RawFollowEdge[];
+  users?: RawUser[];
+  page_info?: RawPageInfo;
+}
+
 interface RawUser {
   pk?: string | number;
   id?: string | number;
@@ -108,6 +135,8 @@ interface RawUser {
   is_verified?: boolean;
   profile_pic_url?: string;
   friendship_status?: RawFriendshipStatus;
+  followers?: RawFollowConnection;
+  following?: RawFollowConnection;
 }
 
 interface RawFriendshipStatus {
@@ -218,6 +247,7 @@ interface RawGraphqlBody {
   require_login?: boolean;
   media?: RawPost;
   friendship_status?: RawFriendshipStatus;
+  upload_id?: string;
 }
 
 interface RawGraphqlData {
@@ -422,6 +452,83 @@ export function projectNativeRecommendedUsersJson(rawJson: string): NativeRecomm
   return users.slice(0, 50);
 }
 
+function resolveFollowConnection(parsed: RawGraphqlBody): RawFollowConnection | undefined {
+  const candidates: Array<RawUser | undefined> = [parsed.data?.user, parsed.data?.userData?.user];
+  for (const candidate of candidates) {
+    if (!candidate) { continue; }
+    if (candidate.followers) { return candidate.followers; }
+    if (candidate.following) { return candidate.following; }
+  }
+  return undefined;
+}
+
+function findFirstPageInfo(value: Object | undefined | null): RawPageInfo | undefined {
+  if (value === null || value === undefined || typeof value !== 'object') { return undefined; }
+  if (Array.isArray(value)) {
+    const list: Object[] = value as Object[];
+    for (const item of list) {
+      const found = findFirstPageInfo(item);
+      if (found) { return found; }
+    }
+    return undefined;
+  }
+  const row: Record<string, Object> = value as Record<string, Object>;
+  const rawPageInfo: RawPageInfo = value as RawPageInfo;
+  if (typeof rawPageInfo.end_cursor === 'string' || typeof rawPageInfo.has_next_page === 'boolean') {
+    return rawPageInfo;
+  }
+  for (const key of Object.keys(row)) {
+    const found = findFirstPageInfo(row[key]);
+    if (found) { return found; }
+  }
+  return undefined;
+}
+
+export function projectNativeFollowListJson(rawJson: string): NativeFollowListPage {
+  const parsed = parseGraphqlBody(rawJson);
+  if (!parsed) {
+    return { users: [], nextCursor: '', hasMore: false, error: '响应格式异常，请稍后重试。', loginRequired: false };
+  }
+  if (parsed.require_login) {
+    return { users: [], nextCursor: '', hasMore: false, error: '请先登录 Threads 账号以查看关注列表。', loginRequired: true };
+  }
+  const users: NativeRecommendedUser[] = [];
+  const seen = new Set<string>();
+  const add = (raw: RawUser | undefined): void => {
+    const user = projectRawRecommendedUser(raw);
+    if (user && !seen.has(user.userId)) { seen.add(user.userId); users.push(user); }
+  };
+  let endCursor = '';
+  let hasMore = false;
+  const connection = resolveFollowConnection(parsed);
+  if (connection) {
+    for (const edge of connection.edges ?? []) { add(edge.node); }
+    for (const user of connection.users ?? []) { add(user); }
+    if (typeof connection.page_info?.end_cursor === 'string') { endCursor = connection.page_info.end_cursor; }
+    if (connection.page_info?.has_next_page === true) { hasMore = true; }
+  } else {
+    const visit = (value: Object | undefined | null): void => {
+      if (value === null || value === undefined || typeof value !== 'object') { return; }
+      if (Array.isArray(value)) {
+        const list: Object[] = value as Object[];
+        for (const item of list) { visit(item); }
+        return;
+      }
+      const row: Record<string, Object> = value as Record<string, Object>;
+      const rawUser: RawUser = value as RawUser;
+      if (typeof rawUser.username === 'string') { add(rawUser); }
+      for (const key of Object.keys(row)) { visit(row[key]); }
+    };
+    visit(parsed.data);
+    const foundPageInfo = findFirstPageInfo(parsed.data);
+    if (foundPageInfo) {
+      if (typeof foundPageInfo.end_cursor === 'string') { endCursor = foundPageInfo.end_cursor; }
+      if (foundPageInfo.has_next_page === true) { hasMore = true; }
+    }
+  }
+  return { users: users.slice(0, 100), nextCursor: hasMore ? endCursor : '', hasMore: hasMore, error: '', loginRequired: false };
+}
+
 export function projectNativeSearchJson(rawJson: string): NativeSearchPage {
   const parsed = parseGraphqlBody(rawJson);
   if (!parsed) { return { posts: [], users: [], error: '搜索响应格式异常，请稍后重试。', loginRequired: false }; }
@@ -618,6 +725,93 @@ async function sendHttp(url: string, method: http.RequestMethod, headers: Record
   }
 }
 
+async function sendBinaryHttp(url: string, headers: Record<string, string>, payload: ArrayBuffer): Promise<RawHttpReply> {
+  if (!url.startsWith(`${THREADS_ORIGIN}/`)) { return { status: 0, body: '' }; }
+  const request = http.createHttp();
+  let timer = -1;
+  try {
+    const expired = new Promise<http.HttpResponse>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('timeout')), TIMEOUT_MS);
+    });
+    const options: http.HttpRequestOptions = {
+      method: http.RequestMethod.POST,
+      header: headers,
+      usingProxy: true,
+      usingCache: false,
+      expectDataType: http.HttpDataType.STRING,
+      maxRedirects: 2,
+      maxLimit: MAX_BODY,
+      connectTimeout: 8000,
+      readTimeout: TIMEOUT_MS,
+      extraData: payload
+    };
+    const response = await Promise.race([request.request(url, options), expired]);
+    const text = typeof response.result === 'string' ? response.result : '';
+    return { status: response.responseCode, body: text };
+  } catch (_error) {
+    return { status: 0, body: '' };
+  } finally {
+    clearTimeout(timer);
+    request.destroy();
+  }
+}
+
+interface RuploadParamsInput {
+  media_type: string;
+  upload_id: string;
+  xsharing_user_ids: string;
+  image_compression: string;
+  retry_context: string;
+}
+
+export async function uploadNativePhotoBytes(bytes: ArrayBuffer, mimeType: string = 'image/jpeg'): Promise<NativeUploadResult> {
+  const cookie = readLiveThreadsCookie();
+  const parsed = parseThreadsCookieHeader(cookie);
+  if (!parsed.hasSession) {
+    return { ok: false, uploadId: '', error: '请先登录 Threads 账号后再上传图片。', loginRequired: true };
+  }
+  const byteLength = bytes.byteLength;
+  if (byteLength < 1 || byteLength > 15 * 1024 * 1024) {
+    return { ok: false, uploadId: '', error: '图片大小需在 1 字节至 15 MB 之间。', loginRequired: false };
+  }
+  const uploadId = String(Date.now());
+  const params: RuploadParamsInput = {
+    media_type: '1',
+    upload_id: uploadId,
+    xsharing_user_ids: '[]',
+    image_compression: '{"lib_name":"moz","lib_version":"3.1.m","quality":"87"}',
+    retry_context: '{"num_reupload":0,"num_step_auto_retry":0,"num_step_manual_retry":0}'
+  };
+  const headers: Record<string, string> = {
+    'Cookie': cookie,
+    'User-Agent': BROWSER_UA,
+    'Content-Type': mimeType,
+    'Accept': '*/*',
+    'Origin': THREADS_ORIGIN,
+    'Referer': `${THREADS_ORIGIN}/`,
+    'X-IG-App-ID': IG_APP_ID,
+    'X-Entity-Name': `fb_uploader_${uploadId}`,
+    'X-Entity-Type': mimeType,
+    'X-Entity-Length': String(byteLength),
+    'Offset': '0',
+    'X-Instagram-Rupload-Params': JSON.stringify(params)
+  };
+  const reply = await sendBinaryHttp(`${THREADS_ORIGIN}/rupload_igphoto/fb_uploader_${uploadId}`, headers, bytes);
+  if (reply.status === 401 || reply.status === 403) {
+    return { ok: false, uploadId: '', error: '登录会话已失效，请重新登录后重试。', loginRequired: true };
+  }
+  if (reply.status !== 200 || !reply.body) {
+    return { ok: false, uploadId: '', error: '图片上传未能完成，请检查网络后重试。', loginRequired: false };
+  }
+  const responseBody = parseGraphqlBody(reply.body);
+  const returnedId = typeof responseBody?.upload_id === 'string' ? responseBody.upload_id : '';
+  const confirmed = responseBody?.status === 'ok' || returnedId.length > 0;
+  if (!confirmed) {
+    return { ok: false, uploadId: '', error: responseBody?.message || '图片上传未返回成功状态。', loginRequired: false };
+  }
+  return { ok: true, uploadId: returnedId.length > 0 ? returnedId : uploadId, error: '', loginRequired: false };
+}
+
 function encodeForm(pairs: string[][]): string {
   const parts: string[] = [];
   for (const pair of pairs) {
@@ -718,6 +912,12 @@ interface ProfileRepliesVarsInput {
   first?: number;
 }
 
+interface FollowVarsInput {
+  userID: string;
+  after?: string;
+  first?: number;
+}
+
 interface SearchVarsInput {
   query: string;
   count: number;
@@ -786,6 +986,32 @@ export async function fetchNativeRecommendedUsers(): Promise<NativeRecommendedUs
   const vars: RecommendedVarsInput = { surface: 'discover' };
   const reply = await postGraphql('/graphql/query', 'BarcelonaSearchRecommendedUsersQuery', DOC_RECOMMENDED_USERS, JSON.stringify(vars));
   return reply.status === 200 && reply.body ? projectNativeRecommendedUsersJson(reply.body) : [];
+}
+
+async function fetchNativeFollowList(userId: string, cursor: string, followers: boolean): Promise<NativeFollowListPage> {
+  const cleanId = userId.trim();
+  if (!/^[0-9]{1,30}$/.test(cleanId)) {
+    return { users: [], nextCursor: '', hasMore: false, error: '无效用户 ID', loginRequired: false };
+  }
+  const friendlyName = followers ? 'BarcelonaFriendshipsFollowersTabQuery' : 'BarcelonaFriendshipsFollowingTabQuery';
+  const docId = followers ? DOC_FOLLOWERS : DOC_FOLLOWING;
+  const vars: FollowVarsInput = cursor ? { userID: cleanId, after: cursor, first: 20 } : { userID: cleanId, first: 20 };
+  const reply = await postGraphql('/graphql/query', friendlyName, docId, JSON.stringify(vars));
+  if (reply.status === 401 || reply.status === 403) {
+    return { users: [], nextCursor: '', hasMore: false, error: '请先登录 Threads 账号。', loginRequired: true };
+  }
+  if (reply.status !== 200 || !reply.body) {
+    return { users: [], nextCursor: '', hasMore: false, error: '无法读取关注列表。', loginRequired: false };
+  }
+  return projectNativeFollowListJson(reply.body);
+}
+
+export async function fetchNativeFollowers(userId: string, cursor: string = ''): Promise<NativeFollowListPage> {
+  return fetchNativeFollowList(userId, cursor, true);
+}
+
+export async function fetchNativeFollowing(userId: string, cursor: string = ''): Promise<NativeFollowListPage> {
+  return fetchNativeFollowList(userId, cursor, false);
 }
 
 export async function fetchNativeSearchResults(query: string): Promise<NativeSearchPage> {
@@ -944,6 +1170,27 @@ export async function mutateNativePublishTextPost(caption: string, replyToPostId
     ['caption', trimmed],
     ['publish_mode', 'text_post'],
     ['text_post_app_info', textInfo]
+  ]);
+}
+
+export async function mutateNativePublishPhotoPost(caption: string, uploadId: string, replyToPostId: string = '',
+  quotedPostId: string = ''): Promise<NativeWriteResult> {
+  const trimmed = caption.trim();
+  if (trimmed.length > 500) {
+    return { ok: false, id: '', error: '正文长度需在 0 至 500 字之间。', loginRequired: false };
+  }
+  const cleanUploadId = uploadId.trim();
+  if (!/^[0-9]{1,30}$/.test(cleanUploadId)) {
+    return { ok: false, id: '', error: '无效的图片上传编号。', loginRequired: false };
+  }
+  const infoObj: TextPostAppInfoInput = { reply_control: 0 };
+  if (replyToPostId.trim().length > 0) { infoObj.reply_id = replyToPostId.trim(); }
+  if (quotedPostId.trim().length > 0) { infoObj.quoted_post_id = quotedPostId.trim(); }
+  return postRestMutation('/api/v1/media/configure_to_threads/', [
+    ['upload_id', cleanUploadId],
+    ['caption', trimmed],
+    ['publish_mode', 'text_post'],
+    ['text_post_app_info', JSON.stringify(infoObj)]
   ]);
 }
 

@@ -3,6 +3,7 @@ import { preferences } from '@kit.ArkData';
 import { FrameCallback, KeyboardAvoidMode, LengthMetrics, router, SegmentButtonV2Items, TabSegmentButtonV2 } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { systemShare } from '@kit.ShareKit';
+import { KeyCode } from '@kit.InputKit';
 import { canPublishThread, decodeLibrary, decodePostDraft, emptyLibrary, encodeLibrary, isPostPhotoKey, LibraryPost, isPostVideoKey,
   LibraryReply, LIBRARY_POST_LIMIT, LIBRARY_REPLY_LIMIT, LOCAL_POST_BODY_LIMIT, LOCAL_REPLY_BODY_LIMIT,
   LocalLibrary, matchesPost, MAX_POST_PHOTOS, MAX_THREAD_PARTS, PostDraft, PostVideoAttachment, ThreadPart,
@@ -33,7 +34,7 @@ import { PublicPost } from '../model/ThreadsReader';
 import { clearThreadsSession, SESSION_FOLLOWER_COUNT_KEY, SESSION_LOGGED_IN_KEY, SESSION_USERNAME_KEY,
   syncThreadsSessionFromWebView } from '../model/ThreadsSessionManager';
 import { ensureNativeSessionProfile, mutateNativeLike, mutateNativeRepost, mutateNativeQuotePost,
-  mutateNativePublishTextPost, mutateNativePublishPhotoPost, uploadNativePhotoBytes,
+  mutateNativePublishTextPost, mutateNativePublishPhotoPost, mutateNativePublishCarouselPost, uploadNativePhotoBytes,
   NativeWriteResult, NativeUploadResult } from '../model/ThreadsNativeClient';
 import { accentColorResource, MotionStyle, motionPresetOf, normalizeMotionStyle, normalizeThemeAccent,
   normalizeThemeMode, onAccentColorResource, ThemeAccent, ThemeMode, THEME_MODE_KEY, THEME_ACCENT_KEY,
@@ -1065,7 +1066,27 @@ struct Timeline {
         const seg: PublishSegment = segments[index];
         const isFirst: boolean = index === 0;
         let res: NativeWriteResult;
-        if (seg.photoKeys.length > 0) {
+        if (seg.photoKeys.length >= 2) {
+          const photoCount: number = Math.min(seg.photoKeys.length, 4);
+          const uploadIds: string[] = [];
+          for (let photoIdx: number = 0; photoIdx < photoCount; photoIdx += 1) {
+            this.publishThreadsMessage = '正在上传第 ' + String(photoIdx + 1) + '/' + String(seg.photoKeys.length) + ' 张图片…';
+            try {
+              const bytes: ArrayBuffer = await readPostPhotoBytes(context, seg.photoKeys[photoIdx]);
+              const upload: NativeUploadResult = await uploadNativePhotoBytes(bytes, 'image/jpeg');
+              if (!upload.ok) {
+                this.publishThreadsMessage = upload.error || '照片上传失败，草稿内容仍完整保留。';
+                return;
+              }
+              uploadIds.push(upload.uploadId);
+            } catch (error) {
+              this.publishThreadsMessage = error instanceof Error ? error.message : '读取或上传照片失败，草稿内容仍完整保留。';
+              return;
+            }
+          }
+          const quotedPostId: string = isFirst && quotedTargetPost !== undefined ? quotedTargetPost.id : '';
+          res = await mutateNativePublishCarouselPost(seg.body, uploadIds, parentId, quotedPostId);
+        } else if (seg.photoKeys.length === 1) {
           let upload: NativeUploadResult;
           try {
             const bytes: ArrayBuffer = await readPostPhotoBytes(context, seg.photoKeys[0]);
@@ -1105,6 +1126,45 @@ struct Timeline {
       this.publishThreadsMessage = '发布失败，草稿内容仍完整保留。';
     } finally {
       this.publishingToThreads = false;
+    }
+  }
+
+  private handleGlobalKeyEvent(event: KeyEvent): void {
+    if (event.type !== KeyType.Down) { return; }
+    if (event.keyCode === KeyCode.KEYCODE_ESCAPE) {
+      if (this.appearanceSheetOpen) {
+        this.appearanceSheetOpen = false;
+        return;
+      }
+      const paths: string[] = this.detailPaths.getAllPathName();
+      if (paths.length === 0) { return; }
+      const top: string = paths[paths.length - 1];
+      if (top === POST_COMPOSER) {
+        if (this.showingPostPreview) {
+          this.closePostPreview();
+        } else {
+          this.requestComposerExit();
+        }
+        return;
+      }
+      if (top === POST_DETAIL) {
+        this.requestDetailBack();
+        return;
+      }
+      if (top === IDENTITY_EDITOR) {
+        this.requestIdentityBack();
+        return;
+      }
+      if (top === POST_EDITOR) {
+        this.requestPostEditorBack();
+        return;
+      }
+      this.closePost();
+      return;
+    }
+    if (event.keyCode === KeyCode.KEYCODE_N && event.getModifierKeyState && event.getModifierKeyState(['Ctrl'])) {
+      if (this.appearanceSheetOpen || this.showingPostPreview || this.detailPaths.size() > 0) { return; }
+      this.openComposer();
     }
   }
 
@@ -2907,6 +2967,7 @@ struct Timeline {
       this.Shell()
     }
     .width('100%').height('100%').mode(NavigationMode.Stack).hideTitleBar(true)
+    .onKeyEvent((event: KeyEvent): void => { this.handleGlobalKeyEvent(event); })
     .navDestination(this.DetailDestination)
     .bindSheet($$this.appearanceSheetOpen, this.AppearanceQuickSheet(), {
       detents: [SheetSize.MEDIUM, SheetSize.LARGE],

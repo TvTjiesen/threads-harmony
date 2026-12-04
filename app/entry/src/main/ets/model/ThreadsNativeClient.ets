@@ -939,9 +939,14 @@ interface ActivityVarsInput {
   first: number;
 }
 
+export interface CarouselChildMetadataInput {
+  upload_id: string;
+}
+
 interface TextPostAppInfoInput {
-  reply_control: number;
+  reply_control: number | string;
   reply_id?: string;
+  reply_to_post_id?: string;
   quoted_post_id?: string;
 }
 
@@ -1191,6 +1196,48 @@ export async function mutateNativePublishPhotoPost(caption: string, uploadId: st
     ['caption', trimmed],
     ['publish_mode', 'text_post'],
     ['text_post_app_info', JSON.stringify(infoObj)]
+  ]);
+}
+
+export async function mutateNativePublishCarouselPost(caption: string, uploadIds: string[],
+  replyToPostId: string = '', quotedPostId: string = ''): Promise<NativeWriteResult> {
+  if (uploadIds.length < 2 || uploadIds.length > 10) {
+    return { ok: false, id: '', error: '轮播帖子需包含 2 至 10 张图片。', loginRequired: false };
+  }
+  const children: CarouselChildMetadataInput[] = [];
+  for (const rawUploadId of uploadIds) {
+    const cleanUploadId = rawUploadId.trim();
+    if (!/^\d+$/.test(cleanUploadId)) {
+      return { ok: false, id: '', error: '无效的图片上传编号，请重新上传图片。', loginRequired: false };
+    }
+    const child: CarouselChildMetadataInput = { upload_id: cleanUploadId };
+    children.push(child);
+  }
+  const trimmed = caption.trim();
+  if (trimmed.length > 500) {
+    return { ok: false, id: '', error: '正文长度需在 0 至 500 字之间。', loginRequired: false };
+  }
+  const infoObj: TextPostAppInfoInput = { reply_control: 'everyone' };
+  if (replyToPostId.trim().length > 0) { infoObj.reply_to_post_id = replyToPostId.trim(); }
+  if (quotedPostId.trim().length > 0) { infoObj.quoted_post_id = quotedPostId.trim(); }
+  const formPairs: string[][] = [
+    ['client_sidecar_id', String(Date.now())],
+    ['children_metadata', JSON.stringify(children)],
+    ['caption', trimmed],
+    ['publish_mode', 'text_post'],
+    ['text_post_app_info', JSON.stringify(infoObj)]
+  ];
+  return postRestMutation('/api/v1/media/configure_to_threads_sidecar/', formPairs);
+}
+
+export async function mutateNativeDeletePost(postId: string): Promise<NativeWriteResult> {
+  const cleanId = postId.trim();
+  if (!/^\d+$/.test(cleanId)) {
+    return { ok: false, id: '', error: '无效帖子编号，仅支持纯数字帖子编号。', loginRequired: false };
+  }
+  return postRestMutation('/api/v1/media/' + cleanId + '/delete/', [
+    ['media_id', cleanId],
+    ['media_type', 'TEXT_POST']
   ]);
 }
 

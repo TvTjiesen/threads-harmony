@@ -1,3 +1,4 @@
+import { KeyCode } from '@kit.InputKit';
 import { MotionStyle, ThemeAccent, accentColorResource, motionPresetOf, onAccentColorResource } from '../model/AppearanceConfig';
 import { PublicDiscussion, PublicPost } from '../model/ThreadsReader';
 import { OfficialPagination, OfficialPostPage, requestOfficialPost } from '../model/OfficialThreadsReader';
@@ -177,9 +178,11 @@ export struct OfficialThreadDetail {
       Row({ space: 8 }) {
         Button('重试').id('official-detail-retry').buttonStyle(ButtonStyleMode.TEXTUAL)
           .constraintSize({ minHeight: 48 }).enabled(!this.loading)
+          .hoverEffect(HoverEffect.Highlight)
           .onClick((): void => { this.loadDiscussion(); })
         Button('登录 Threads').id('official-detail-login').buttonStyle(ButtonStyleMode.TEXTUAL)
           .constraintSize({ minHeight: 48 }).backgroundColor(accentColorResource(this.themeAccent))
+          .hoverEffect(HoverEffect.Highlight)
           .fontColor(onAccentColorResource(this.themeAccent)).onClick((): void => { this.onOpenWeb(); })
       }.width('100%').alignItems(VerticalAlign.Center)
     }.width('100%').alignItems(HorizontalAlign.Start).padding(14)
@@ -194,6 +197,7 @@ export struct OfficialThreadDetail {
             .fontColor([$r('app.color.timeline_text_primary')])
         }.id('live-detail-back').constraintSize({ minWidth: 48, minHeight: 48 })
           .buttonStyle(ButtonStyleMode.TEXTUAL).accessibilityText('返回')
+          .hoverEffect(HoverEffect.Highlight)
           .onClick((): void => { this.onClose(); })
         Text('串文').layoutWeight(1).fontSize('20fp').fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.timeline_text_primary'))
@@ -202,9 +206,11 @@ export struct OfficialThreadDetail {
             .fontColor([$r('app.color.timeline_text_secondary')])
         }.id('official-detail-refresh').constraintSize({ minWidth: 48, minHeight: 48 })
           .buttonStyle(ButtonStyleMode.TEXTUAL).accessibilityText('刷新回复')
+          .hoverEffect(HoverEffect.Highlight)
           .enabled(!this.loading).onClick((): void => { this.loadDiscussion(); })
         Button('网页').id('official-detail-web').buttonStyle(ButtonStyleMode.TEXTUAL)
           .constraintSize({ minHeight: 48 }).fontColor(accentColorResource(this.themeAccent))
+          .hoverEffect(HoverEffect.Highlight)
           .onClick((): void => { this.onOpenWeb(); })
       }.width('100%').padding({ left: 12, right: 12 })
       Divider().strokeWidth(0.5).color($r('app.color.timeline_border'))
@@ -270,11 +276,25 @@ export struct OfficialThreadDetail {
             .id('live-detail-reply-send').buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minHeight: 44 })
             .padding({ left: 14, right: 14 }).backgroundColor(accentColorResource(this.themeAccent))
             .fontColor(onAccentColorResource(this.themeAccent))
+            .hoverEffect(HoverEffect.Highlight)
             .enabled(!this.replySending && (!this.sessionLoggedIn || this.replyText.trim().length > 0))
             .onClick((): void => { this.sendReply(); })
         }.width('100%').alignItems(VerticalAlign.Center)
       }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: 14 })
         .backgroundColor($r('app.color.timeline_surface'))
     }.width('100%').height('100%').backgroundColor($r('app.color.timeline_surface'))
+      .onKeyEvent((event: KeyEvent): void => {
+        if (event.type !== KeyType.Down) { return; }
+        if (event.keyCode === KeyCode.KEYCODE_ESCAPE) {
+          event.stopPropagation();
+          this.onClose();
+          return;
+        }
+        if (event.keyCode === KeyCode.KEYCODE_ENTER && event.getModifierKeyState &&
+          event.getModifierKeyState(['Ctrl']) && this.replyText.trim().length > 0 && !this.replySending) {
+          event.stopPropagation();
+          this.sendReply();
+        }
+      })
   }
 }

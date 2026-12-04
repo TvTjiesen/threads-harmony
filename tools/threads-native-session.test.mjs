@@ -35,6 +35,8 @@ function loadNativeProjectors() {
     fetchNativeFollowing,
     uploadNativePhotoBytes,
     mutateNativePublishPhotoPost,
+    mutateNativePublishCarouselPost,
+    mutateNativeDeletePost,
     fetchNativeProfileReplies
   })`, {
     http: { RequestMethod: { GET: 'GET', POST: 'POST' }, HttpDataType: { STRING: 0 }, createHttp: () => ({}) },
@@ -299,6 +301,39 @@ test('native follow, upload, and photo-publish APIs are exported with zero sensi
   assert.match(clientSource, /'\/api\/v1\/media\/configure_to_threads\/'/);
   assert.match(clientSource, /X-Instagram-Rupload-Params/);
   assert.match(clientSource, /rupload_igphoto/);
+  assert.doesNotMatch(clientSource, /\b(?:sessionid|csrftoken|ds_user_id)[ \t]*=/i);
+  assert.doesNotMatch(clientSource, /console\.(?:log|info|warn|error)|hilog\./i);
+});
+
+test('native carousel publish and text-post delete APIs are exported with input validation and zero sensitive literals', async () => {
+  const loaded = loadNativeProjectors();
+  assert.equal(typeof loaded.mutateNativePublishCarouselPost, 'function');
+  assert.equal(typeof loaded.mutateNativeDeletePost, 'function');
+
+  assert.match(clientSource, /export\s+interface\s+CarouselChildMetadataInput\s*\{[^}]*upload_id:\s*string/);
+  assert.match(clientSource, /export\s+async\s+function\s+mutateNativePublishCarouselPost\s*\(\s*caption:\s*string\s*,\s*uploadIds:\s*string\[\]\s*,\s*replyToPostId:\s*string\s*=\s*''\s*,\s*quotedPostId:\s*string\s*=\s*''\s*\)\s*:\s*Promise<NativeWriteResult>/);
+  assert.match(clientSource, /export\s+async\s+function\s+mutateNativeDeletePost\s*\(\s*postId:\s*string\s*\)\s*:\s*Promise<NativeWriteResult>/);
+  assert.match(clientSource, /'\/api\/v1\/media\/configure_to_threads_sidecar\/'/);
+  assert.match(clientSource, /'\/api\/v1\/media\/'\s*\+\s*cleanId\s*\+\s*'\/delete\/'/);
+  assert.match(clientSource, /\[['"]media_type['"],\s*'TEXT_POST'\]/);
+
+  const invalidDelete = await loaded.mutateNativeDeletePost('not-a-number');
+  assert.equal(invalidDelete.ok, false);
+  assert.ok(invalidDelete.error.length > 0);
+
+  const tooFewImages = await loaded.mutateNativePublishCarouselPost('hello carousel', ['upload-1001']);
+  assert.equal(tooFewImages.ok, false);
+  assert.ok(tooFewImages.error.length > 0);
+
+  const invalidChild = await loaded.mutateNativePublishCarouselPost('hello carousel', ['1001', 'bad id']);
+  assert.equal(invalidChild.ok, false);
+  assert.ok(invalidChild.error.length > 0);
+
+  const tooManyImages = await loaded.mutateNativePublishCarouselPost('hello carousel',
+    ['1001', '1002', '1003', '1004', '1005', '1006', '1007', '1008', '1009', '1010', '1011']);
+  assert.equal(tooManyImages.ok, false);
+  assert.ok(tooManyImages.error.length > 0);
+
   assert.doesNotMatch(clientSource, /\b(?:sessionid|csrftoken|ds_user_id)[ \t]*=/i);
   assert.doesNotMatch(clientSource, /console\.(?:log|info|warn|error)|hilog\./i);
 });

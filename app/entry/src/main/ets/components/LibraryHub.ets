@@ -6,7 +6,7 @@ import { accentColorResource, MotionStyle, motionPresetOf, onAccentColorResource
 import { PublicPost } from '../model/ThreadsReader';
 import { OfficialAccountProfilePage } from '../model/OfficialThreadsReader';
 import { fetchNativeAuthorPosts, fetchNativeProfileReplies, fetchNativeFollowers, fetchNativeFollowing,
-  NativeFollowListPage, NativeRecommendedUser } from '../model/ThreadsNativeClient';
+  mutateNativeDeletePost, NativeFollowListPage, NativeRecommendedUser, NativeWriteResult } from '../model/ThreadsNativeClient';
 import { formatThreadsRelativeTime } from './LiveThreadsCard';
 import { FollowListSheet } from './FollowListSheet';
 
@@ -59,6 +59,8 @@ export struct LibraryHub {
   @State private officialRepliesLoading: boolean = false;
   @State private officialRepliesLoadingMore: boolean = false;
   @State private officialRepliesNotice: string = '';
+  @State private pendingDeleteId: string = '';
+  @State private deletingPostId: string = '';
   @State private followSheetOpen: boolean = false;
   @State private followSheetTab: 'followers' | 'following' = 'followers';
   @State private followUsers: NativeRecommendedUser[] = [];
@@ -69,6 +71,7 @@ export struct LibraryHub {
   @State private followLoginRequired: boolean = false;
   private officialRequestVersion: number = 0;
   private officialRepliesRequestVersion: number = 0;
+  private officialDeleteRequestVersion: number = 0;
   private followRequestVersion: number = 0;
   private mounted: boolean = false;
 
@@ -81,11 +84,15 @@ export struct LibraryHub {
     this.mounted = false;
     this.officialRequestVersion += 1;
     this.officialRepliesRequestVersion += 1;
+    this.officialDeleteRequestVersion += 1;
     this.resetFollowSheet();
   }
 
   private sessionChanged(): void {
     this.resetFollowSheet();
+    this.officialDeleteRequestVersion += 1;
+    this.pendingDeleteId = '';
+    this.deletingPostId = '';
     if (!this.mounted) { return; }
     this.officialRequestVersion += 1;
     this.officialPosts = [];
@@ -263,6 +270,59 @@ export struct LibraryHub {
     }
   }
 
+  private liveDeleteAnimation(): AnimateParam {
+    const animation: AnimateParam = {
+      duration: motionPresetOf(this.motionStyle).durationMs,
+      curve: Curve.Friction
+    };
+    return animation;
+  }
+
+  private isCurrentLiveDelete(current: number, userId: string): boolean {
+    return this.mounted && this.sessionLoggedIn && current === this.officialDeleteRequestVersion &&
+      userId === this.sessionUserId.trim();
+  }
+
+  private async deleteLivePost(post: PublicPost): Promise<void> {
+    const userId: string = this.sessionUserId.trim();
+    if (!this.mounted || !this.sessionLoggedIn || !userId || !post.id ||
+      this.pendingDeleteId !== post.id || this.deletingPostId.length > 0) { return; }
+    const current: number = ++this.officialDeleteRequestVersion;
+    this.deletingPostId = post.id;
+    this.officialNotice = '';
+    this.officialRepliesNotice = '';
+    try {
+      const res: NativeWriteResult = await mutateNativeDeletePost(post.id);
+      if (!this.isCurrentLiveDelete(current, userId)) { return; }
+      if (!res.ok) {
+        this.officialNotice = res.error;
+        this.officialRepliesNotice = res.error;
+        return;
+      }
+      // Discard reads started before deletion so their results cannot restore the removed post.
+      this.officialRequestVersion += 1;
+      this.officialRepliesRequestVersion += 1;
+      this.officialLoading = false;
+      this.officialLoadingMore = false;
+      this.officialRepliesLoading = false;
+      this.officialRepliesLoadingMore = false;
+      this.getUIContext().animateTo(this.liveDeleteAnimation(), (): void => {
+        this.officialPosts = this.officialPosts.filter((item: PublicPost): boolean => item.id !== post.id);
+        this.officialReplies = this.officialReplies.filter((item: PublicPost): boolean => item.id !== post.id);
+        this.pendingDeleteId = '';
+      });
+      this.officialNotice = '已从 Threads 删除该串文。';
+      this.officialRepliesNotice = '已从 Threads 删除该串文。';
+    } catch (_error) {
+      if (this.isCurrentLiveDelete(current, userId)) {
+        this.officialNotice = '暂时无法删除该串文，请稍后重试。';
+        this.officialRepliesNotice = this.officialNotice;
+      }
+    } finally {
+      if (this.isCurrentLiveDelete(current, userId)) { this.deletingPostId = ''; }
+    }
+  }
+
   private focusCurrentMode(): void {
     try {
       this.getUIContext().getFocusController().requestFocus(`library-mode-${this.mode}`);
@@ -327,9 +387,11 @@ export struct LibraryHub {
             .fontColor($r('app.color.timeline_text_secondary'))
           Button('外观', { type: ButtonType.Normal }).id('library-appearance').buttonStyle(ButtonStyleMode.TEXTUAL)
             .constraintSize({ minWidth: 48, minHeight: 48 }).padding({ left: 8, right: 8 })
+            .hoverEffect(HoverEffect.Highlight)
             .fontSize('14fp').fontColor(accentColorResource(this.themeAccent)).onClick(() => this.onOpenAppearance())
           Button('设置', { type: ButtonType.Normal }).id('library-settings').buttonStyle(ButtonStyleMode.TEXTUAL)
             .constraintSize({ minWidth: 48, minHeight: 48 }).padding({ left: 8, right: 8 })
+            .hoverEffect(HoverEffect.Highlight)
             .fontSize('14fp').fontColor($r('app.color.timeline_text_body')).onClick(() => this.onSettings())
         }.width('100%').alignItems(VerticalAlign.Center)
         Row({ space: 12 }) {
@@ -358,10 +420,12 @@ export struct LibraryHub {
           Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } }) {
             Button(`${this.sessionFollowers} 粉丝`, { type: ButtonType.Normal }).id('library-open-followers')
               .buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minWidth: 48, minHeight: 48 }).padding(8)
+              .hoverEffect(HoverEffect.Highlight)
               .fontSize('14fp').fontColor($r('app.color.timeline_text_secondary'))
               .accessibilityText('查看我的粉丝').onClick((): void => { this.openFollowSheet('followers'); })
             Button('关注中', { type: ButtonType.Normal }).id('library-open-following')
               .buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minWidth: 48, minHeight: 48 }).padding(8)
+              .hoverEffect(HoverEffect.Highlight)
               .fontSize('14fp').fontColor($r('app.color.timeline_text_secondary'))
               .accessibilityText('查看我关注的人').onClick((): void => { this.openFollowSheet('following'); })
           }.width('100%')
@@ -371,6 +435,7 @@ export struct LibraryHub {
               .fontColor(accentColorResource(this.themeAccent))
             Button('退出登录').id('library-sign-out').buttonStyle(ButtonStyleMode.TEXTUAL)
               .constraintSize({ minHeight: 44 }).fontSize('13fp')
+              .hoverEffect(HoverEffect.Highlight)
               .fontColor($r('app.color.timeline_text_secondary')).onClick(() => this.onSignOut())
           }.width('100%').padding({ left: 12, right: 8, top: 4, bottom: 4 }).borderRadius(12)
             .backgroundColor($r('app.color.timeline_surface_muted'))
@@ -383,6 +448,7 @@ export struct LibraryHub {
           .padding({ left: 14, right: 14, top: 8, bottom: 8 }).borderRadius(12)
           .fontSize('15fp').fontWeight(FontWeight.Medium).fontColor($r('app.color.timeline_text_primary'))
           .backgroundColor(Color.Transparent).border({ width: 1, color: $r('app.color.timeline_border') })
+          .hoverEffect(HoverEffect.Highlight)
           .enabled(!this.busy).onClick(() => this.onEdit())
         Button('发新串文', { type: ButtonType.Normal })
           .id('library-compose').width(this.fontScale >= 1.4 ? '100%' : '45%').flexGrow(1).constraintSize({ minHeight: 48 })
@@ -390,12 +456,14 @@ export struct LibraryHub {
           .fontSize('15fp').fontWeight(FontWeight.Medium).fontColor(onAccentColorResource(this.themeAccent))
           .backgroundColor(accentColorResource(this.themeAccent))
           .animation({ duration: motionPresetOf(this.motionStyle).durationMs, curve: Curve.EaseOut })
+          .hoverEffect(HoverEffect.Highlight)
           .enabled(!this.busy).onClick(() => this.onCompose())
       }.width('100%').margin({ top: 4 })
       Button({ type: ButtonType.Normal }) {
         Text('连接 / 打开 Threads 官方网页').fontSize('14fp').wordBreak(WordBreak.BREAK_WORD)
           .fontColor(accentColorResource(this.themeAccent)).accessibilityLevel('no')
       }.id('library-web').buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minWidth: 48, minHeight: 48, maxWidth: '100%' })
+        .hoverEffect(HoverEffect.Highlight)
         .padding(8).accessibilityText('打开 Threads 网页').onClick(() => this.onWeb())
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
@@ -417,6 +485,7 @@ export struct LibraryHub {
       .backgroundColor(this.mode === value ? $r('app.color.timeline_surface_muted') : Color.Transparent)
       .focusBox({ margin: LengthMetrics.vp(-2), strokeColor: ColorMetrics.resourceColor($r('app.color.timeline_text_primary')),
         strokeWidth: LengthMetrics.vp(2) })
+      .hoverEffect(HoverEffect.Highlight)
       .accessibilityText(label).accessibilitySelected(this.mode === value)
       .onClick(() => { if (this.mode !== value) { this.onMode(value); } })
   }
@@ -431,6 +500,7 @@ export struct LibraryHub {
           .labelStyle({ maxLines: 2 }).buttonStyle(ButtonStyleMode.TEXTUAL)
           .backgroundColor(this.liveRepliesSelected ? $r('app.color.timeline_surface_muted') : accentColorResource(this.themeAccent))
           .fontColor(this.liveRepliesSelected ? $r('app.color.timeline_text_primary') : onAccentColorResource(this.themeAccent))
+          .hoverEffect(HoverEffect.Highlight)
           .accessibilitySelected(!this.liveRepliesSelected).onClick((): void => { this.selectLiveTab(false); })
         Button('我的回复', { type: ButtonType.Capsule }).id('library-live-tab-replies')
           .layoutWeight(1).constraintSize({ minHeight: 48 }).padding({ left: 12, right: 12, top: 8, bottom: 8 })
@@ -438,9 +508,36 @@ export struct LibraryHub {
           .labelStyle({ maxLines: 2 }).buttonStyle(ButtonStyleMode.TEXTUAL)
           .backgroundColor(this.liveRepliesSelected ? accentColorResource(this.themeAccent) : $r('app.color.timeline_surface_muted'))
           .fontColor(this.liveRepliesSelected ? onAccentColorResource(this.themeAccent) : $r('app.color.timeline_text_primary'))
+          .hoverEffect(HoverEffect.Highlight)
           .accessibilitySelected(this.liveRepliesSelected).onClick((): void => { this.selectLiveTab(true); })
       }.width('100%').alignItems(VerticalAlign.Top)
     }
+  }
+
+  @Builder
+  LiveDeleteActions(post: PublicPost) {
+    Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End,
+      space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } }) {
+      if (this.pendingDeleteId === post.id) {
+        Button(this.deletingPostId === post.id ? '删除中…' : '确认删除', { type: ButtonType.Normal })
+          .id('library-live-delete-confirm-' + post.id).buttonStyle(ButtonStyleMode.TEXTUAL)
+          .constraintSize({ minWidth: 48, minHeight: 44 }).padding({ left: 8, right: 8 })
+          .fontSize('13fp').fontColor(accentColorResource(this.themeAccent))
+          .hoverEffect(HoverEffect.Highlight).enabled(this.deletingPostId.length === 0)
+          .onClick((): void => { this.deleteLivePost(post); })
+        Button('取消', { type: ButtonType.Normal }).id('library-live-delete-cancel-' + post.id)
+          .buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minWidth: 48, minHeight: 44 })
+          .padding({ left: 8, right: 8 }).fontSize('13fp').fontColor($r('app.color.timeline_text_secondary'))
+          .hoverEffect(HoverEffect.Highlight).enabled(this.deletingPostId.length === 0)
+          .onClick((): void => { this.pendingDeleteId = ''; })
+      } else {
+        Button('删除', { type: ButtonType.Normal }).id('library-live-delete-' + post.id)
+          .buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minWidth: 48, minHeight: 44 })
+          .padding({ left: 8, right: 8 }).fontSize('13fp').fontColor($r('app.color.timeline_text_secondary'))
+          .hoverEffect(HoverEffect.Highlight).enabled(this.deletingPostId.length === 0)
+          .onClick((): void => { this.pendingDeleteId = post.id; })
+      }
+    }.width('100%').padding({ left: 14, right: 14, bottom: 8 })
   }
 
   @Builder
@@ -454,6 +551,7 @@ export struct LibraryHub {
             .id('library-official-replies-refresh').buttonStyle(ButtonStyleMode.TEXTUAL)
             .constraintSize({ minWidth: 48, minHeight: 48 }).fontSize('14fp')
             .fontColor(accentColorResource(this.themeAccent)).accessibilityText('刷新我的 Threads 回复')
+            .hoverEffect(HoverEffect.Highlight)
             .enabled(!this.officialRepliesLoading && !this.officialRepliesLoadingMore)
             .onClick((): void => { this.loadOfficialReplies(false); })
         }.width('100%').alignItems(VerticalAlign.Top)
@@ -463,30 +561,36 @@ export struct LibraryHub {
             .fontColor($r('app.color.timeline_text_secondary')).accessibilityLevel('yes')
         }
         ForEach(this.officialReplies, (post: PublicPost): void => {
-          Button({ type: ButtonType.Normal }) {
-            Column({ space: 10 }) {
-              Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } }) {
-                Text('@' + post.username).fontSize('14fp').fontWeight(FontWeight.Medium)
-                  .wordBreak(WordBreak.BREAK_WORD).fontColor($r('app.color.timeline_text_primary'))
-                Text(formatThreadsRelativeTime(post.timestamp)).fontSize('13fp')
-                  .fontColor($r('app.color.timeline_text_secondary'))
-              }.width('100%')
-              Text(post.text || (post.mediaType === 'TEXT_POST' ? '查看这条回复' : '查看媒体回复'))
-                .id('library-official-reply-body-' + post.id).width('100%').fontSize('16fp')
-                .wordBreak(WordBreak.BREAK_WORD).fontColor($r('app.color.timeline_text_body'))
-              Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(16), cross: LengthMetrics.vp(4) } }) {
-                Text(`${post.likeCount ?? 0} 点赞`).fontSize('13fp').fontColor($r('app.color.timeline_text_secondary'))
-                Text(`${post.replyCount ?? 0} 回复`).fontSize('13fp').fontColor($r('app.color.timeline_text_secondary'))
-              }.width('100%')
-            }.width('100%').alignItems(HorizontalAlign.Start).padding(14)
-          }.id('library-official-reply-' + post.id).width('100%').padding(0).borderRadius(14)
-            .buttonStyle(ButtonStyleMode.TEXTUAL).backgroundColor($r('app.color.timeline_surface'))
-            .accessibilityText('查看 @' + post.username + ' 的 Threads 回复')
-            .onClick((): void => { this.onOpenOfficialPost(post); })
+          Column() {
+            Button({ type: ButtonType.Normal }) {
+              Column({ space: 10 }) {
+                Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } }) {
+                  Text('@' + post.username).fontSize('14fp').fontWeight(FontWeight.Medium)
+                    .wordBreak(WordBreak.BREAK_WORD).fontColor($r('app.color.timeline_text_primary'))
+                  Text(formatThreadsRelativeTime(post.timestamp)).fontSize('13fp')
+                    .fontColor($r('app.color.timeline_text_secondary'))
+                }.width('100%')
+                Text(post.text || (post.mediaType === 'TEXT_POST' ? '查看这条回复' : '查看媒体回复'))
+                  .id('library-official-reply-body-' + post.id).width('100%').fontSize('16fp')
+                  .wordBreak(WordBreak.BREAK_WORD).fontColor($r('app.color.timeline_text_body'))
+                Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(16), cross: LengthMetrics.vp(4) } }) {
+                  Text(`${post.likeCount ?? 0} 点赞`).fontSize('13fp').fontColor($r('app.color.timeline_text_secondary'))
+                  Text(`${post.replyCount ?? 0} 回复`).fontSize('13fp').fontColor($r('app.color.timeline_text_secondary'))
+                }.width('100%')
+              }.width('100%').alignItems(HorizontalAlign.Start).padding(14)
+            }.id('library-official-reply-' + post.id).width('100%').padding(0).borderRadius(14)
+              .buttonStyle(ButtonStyleMode.TEXTUAL).backgroundColor($r('app.color.timeline_surface'))
+              .hoverEffect(HoverEffect.Highlight).accessibilityText('查看 @' + post.username + ' 的 Threads 回复')
+              .onClick((): void => { this.onOpenOfficialPost(post); })
+            this.LiveDeleteActions(post)
+          }.width('100%').alignItems(HorizontalAlign.Start).borderRadius(14)
+            .backgroundColor($r('app.color.timeline_surface'))
+            .transition(TransitionEffect.opacity(0).animation(this.liveDeleteAnimation()))
         }, (post: PublicPost): string => post.id + ':' + post.permalink)
         if (this.officialRepliesCursor) {
           Button(this.officialRepliesLoadingMore ? '加载中…' : '加载更多回复').id('library-official-replies-more')
             .buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minHeight: 48 }).fontSize('14fp')
+            .hoverEffect(HoverEffect.Highlight)
             .fontColor(accentColorResource(this.themeAccent))
             .enabled(!this.officialRepliesLoading && !this.officialRepliesLoadingMore)
             .onClick((): void => { this.loadOfficialReplies(true); })
@@ -506,6 +610,7 @@ export struct LibraryHub {
             .id('library-official-refresh').buttonStyle(ButtonStyleMode.TEXTUAL)
             .constraintSize({ minWidth: 48, minHeight: 48 }).fontSize('14fp')
             .fontColor(accentColorResource(this.themeAccent)).accessibilityText('刷新我的 Threads 串文')
+            .hoverEffect(HoverEffect.Highlight)
             .enabled(!this.officialLoading && !this.officialLoadingMore)
             .onClick((): void => { this.loadOfficialPosts(false); })
         }.width('100%').alignItems(VerticalAlign.Top)
@@ -515,34 +620,40 @@ export struct LibraryHub {
             .fontColor($r('app.color.timeline_text_secondary')).accessibilityLevel('yes')
         }
         ForEach(this.officialPosts, (post: PublicPost): void => {
-          Button({ type: ButtonType.Normal }) {
-            Column({ space: 10 }) {
-              if (post.repostedBy) {
-                Text('@' + post.repostedBy + ' 转发了').width('100%').fontSize('13fp')
-                  .wordBreak(WordBreak.BREAK_WORD).fontColor($r('app.color.timeline_text_secondary'))
-              }
-              Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } }) {
-                Text('@' + post.username).fontSize('14fp').fontWeight(FontWeight.Medium)
-                  .wordBreak(WordBreak.BREAK_WORD).fontColor($r('app.color.timeline_text_primary'))
-                Text(formatThreadsRelativeTime(post.timestamp)).fontSize('13fp')
-                  .fontColor($r('app.color.timeline_text_secondary'))
-              }.width('100%')
-              Text(post.text || (post.mediaType === 'TEXT_POST' ? '查看这条串文' : '查看媒体串文'))
-                .id('library-official-body-' + post.id).width('100%').fontSize('16fp')
-                .wordBreak(WordBreak.BREAK_WORD).fontColor($r('app.color.timeline_text_body'))
-              Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(16), cross: LengthMetrics.vp(4) } }) {
-                Text(`${post.likeCount ?? 0} 点赞`).fontSize('13fp').fontColor($r('app.color.timeline_text_secondary'))
-                Text(`${post.replyCount ?? 0} 回复`).fontSize('13fp').fontColor($r('app.color.timeline_text_secondary'))
-              }.width('100%')
-            }.width('100%').alignItems(HorizontalAlign.Start).padding(14)
-          }.id('library-official-post-' + post.id).width('100%').padding(0).borderRadius(14)
-            .buttonStyle(ButtonStyleMode.TEXTUAL).backgroundColor($r('app.color.timeline_surface'))
-            .accessibilityText('查看 @' + post.username + ' 的 Threads 串文')
-            .onClick((): void => { this.onOpenOfficialPost(post); })
+          Column() {
+            Button({ type: ButtonType.Normal }) {
+              Column({ space: 10 }) {
+                if (post.repostedBy) {
+                  Text('@' + post.repostedBy + ' 转发了').width('100%').fontSize('13fp')
+                    .wordBreak(WordBreak.BREAK_WORD).fontColor($r('app.color.timeline_text_secondary'))
+                }
+                Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } }) {
+                  Text('@' + post.username).fontSize('14fp').fontWeight(FontWeight.Medium)
+                    .wordBreak(WordBreak.BREAK_WORD).fontColor($r('app.color.timeline_text_primary'))
+                  Text(formatThreadsRelativeTime(post.timestamp)).fontSize('13fp')
+                    .fontColor($r('app.color.timeline_text_secondary'))
+                }.width('100%')
+                Text(post.text || (post.mediaType === 'TEXT_POST' ? '查看这条串文' : '查看媒体串文'))
+                  .id('library-official-body-' + post.id).width('100%').fontSize('16fp')
+                  .wordBreak(WordBreak.BREAK_WORD).fontColor($r('app.color.timeline_text_body'))
+                Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(16), cross: LengthMetrics.vp(4) } }) {
+                  Text(`${post.likeCount ?? 0} 点赞`).fontSize('13fp').fontColor($r('app.color.timeline_text_secondary'))
+                  Text(`${post.replyCount ?? 0} 回复`).fontSize('13fp').fontColor($r('app.color.timeline_text_secondary'))
+                }.width('100%')
+              }.width('100%').alignItems(HorizontalAlign.Start).padding(14)
+            }.id('library-official-post-' + post.id).width('100%').padding(0).borderRadius(14)
+              .buttonStyle(ButtonStyleMode.TEXTUAL).backgroundColor($r('app.color.timeline_surface'))
+              .hoverEffect(HoverEffect.Highlight).accessibilityText('查看 @' + post.username + ' 的 Threads 串文')
+              .onClick((): void => { this.onOpenOfficialPost(post); })
+            this.LiveDeleteActions(post)
+          }.width('100%').alignItems(HorizontalAlign.Start).borderRadius(14)
+            .backgroundColor($r('app.color.timeline_surface'))
+            .transition(TransitionEffect.opacity(0).animation(this.liveDeleteAnimation()))
         }, (post: PublicPost): string => post.id + ':' + post.permalink)
         if (this.officialCursor) {
           Button(this.officialLoadingMore ? '加载中…' : '加载更多串文').id('library-official-more')
             .buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minHeight: 48 }).fontSize('14fp')
+            .hoverEffect(HoverEffect.Highlight)
             .fontColor(accentColorResource(this.themeAccent)).enabled(!this.officialLoading && !this.officialLoadingMore)
             .onClick((): void => { this.loadOfficialPosts(true); })
         }
@@ -564,6 +675,7 @@ export struct LibraryHub {
           }
           Button('重试读取').id('library-retry-read').buttonStyle(ButtonStyleMode.TEXTUAL)
             .constraintSize({ minHeight: 48 }).fontSize('15fp').fontColor($r('app.color.timeline_text_primary'))
+            .hoverEffect(HoverEffect.Highlight)
             .onClick(() => { this.focusCurrentMode(); this.onRetryRead?.(); })
         }
       }.width('100%').alignItems(HorizontalAlign.Start).padding(14).borderRadius(14)
@@ -580,14 +692,17 @@ export struct LibraryHub {
       if (this.mode === 0 && this.mediaMode !== 0) {
         Button('查看全部帖子').id('library-empty-all-posts').buttonStyle(ButtonStyleMode.TEXTUAL)
           .constraintSize({ minHeight: 48 }).fontSize('15fp').fontColor($r('app.color.timeline_text_primary'))
+          .hoverEffect(HoverEffect.Highlight)
           .onClick(() => { this.focusCurrentMode(); this.onMediaMode(0); })
       } else if (this.mode === 0) {
         Button('写帖草稿').id('library-empty-compose').buttonStyle(ButtonStyleMode.TEXTUAL)
           .constraintSize({ minHeight: 48 }).fontSize('15fp').fontColor($r('app.color.timeline_text_primary'))
+          .hoverEffect(HoverEffect.Highlight)
           .onClick(() => this.onCompose())
       } else if (this.onBrowse !== undefined) {
         Button('去首页看看').id('library-empty-browse').buttonStyle(ButtonStyleMode.TEXTUAL)
           .constraintSize({ minHeight: 48 }).fontSize('15fp').fontColor($r('app.color.timeline_text_primary'))
+          .hoverEffect(HoverEffect.Highlight)
           .onClick(() => { this.onBrowse?.(); })
       }
     }.id('library-empty').width('100%').alignItems(HorizontalAlign.Start).padding(14).borderRadius(14)
@@ -694,6 +809,7 @@ export struct IdentityEditor {
       Column({ space: 16 }) {
         Button('返回', { type: ButtonType.Capsule }).id('identity-back').accessibilityText('返回个人主页')
           .constraintSize({ minWidth: 48, minHeight: 48 }).padding({ left: 14, right: 14, top: 8, bottom: 8 })
+          .hoverEffect(HoverEffect.Highlight)
           .fontSize('15fp').fontColor($r('app.color.timeline_text_body'))
           .backgroundColor($r('app.color.timeline_toolbar_button')).enabled(!this.busy).onClick(() => this.onBack())
         Column({ space: 5 }) {
@@ -749,6 +865,7 @@ export struct IdentityEditor {
           .width('100%').constraintSize({ minHeight: 48 }).padding({ left: 14, right: 14, top: 10, bottom: 10 })
           .borderRadius(10).fontSize('16fp').fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.timeline_on_action')).backgroundColor($r('app.color.timeline_action'))
+          .hoverEffect(HoverEffect.Highlight)
           .enabled(!this.busy && normalizeIdentity(this.name, this.bio) !== undefined).onClick(() => this.onSave())
       }.width('100%').constraintSize({ maxWidth: PROFILE_MAX_WIDTH }).alignItems(HorizontalAlign.Start)
         .padding({ left: 18, right: 18, top: 16, bottom: 24 })

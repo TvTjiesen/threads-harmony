@@ -1,4 +1,5 @@
 import { ColorMetrics, LengthMetrics, SegmentButtonV2Items, TabSegmentButtonV2 } from '@kit.ArkUI';
+import { KeyCode } from '@kit.InputKit';
 import { accentColorResource, onAccentColorResource, ThemeAccent } from '../model/AppearanceConfig';
 import { PublicPost } from '../model/ThreadsReader';
 import { SESSION_LOGGED_IN_KEY } from '../model/ThreadsSessionManager';
@@ -199,7 +200,7 @@ export struct DiscoveryPane {
           }.id('discovery-topic-' + topic).constraintSize({ minHeight: 48, minWidth: 48, maxWidth: '100%' })
             .padding({ left: 12, right: 12, top: 8, bottom: 8 })
             .backgroundColor($r('app.color.timeline_toolbar_button')).accessibilityText('搜索话题 ' + topic)
-            .onClick(() => this.selectTopic(topic))
+            .hoverEffect(HoverEffect.Highlight).onClick(() => this.selectTopic(topic))
         }, (topic: string) => topic)
       }.width('100%')
     }.width('100%').alignItems(HorizontalAlign.Start)
@@ -222,7 +223,8 @@ export struct DiscoveryPane {
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       }.width('100%').alignItems(VerticalAlign.Top)
     }.id('discovery-author-' + author.id).width('100%').constraintSize({ minHeight: 48 })
-      .buttonStyle(ButtonStyleMode.TEXTUAL).backgroundColor($r('app.color.timeline_surface_muted'))
+      .buttonStyle(ButtonStyleMode.TEXTUAL).hoverEffect(HoverEffect.Highlight)
+      .backgroundColor($r('app.color.timeline_surface_muted'))
       .padding(12).borderRadius(14)
       .focusBox({ margin: LengthMetrics.vp(-2), strokeColor: ColorMetrics.resourceColor($r('app.color.timeline_text_primary')),
         strokeWidth: LengthMetrics.vp(2) })
@@ -288,7 +290,8 @@ export struct DiscoveryPane {
           .fontColor($r('app.color.timeline_text_secondary'))
       }.width('100%').alignItems(HorizontalAlign.Start)
     }.id('discovery-native-author-' + user.userId).width('100%').constraintSize({ minHeight: 48 })
-      .buttonStyle(ButtonStyleMode.TEXTUAL).backgroundColor($r('app.color.timeline_surface_muted'))
+      .buttonStyle(ButtonStyleMode.TEXTUAL).hoverEffect(HoverEffect.Highlight)
+      .backgroundColor($r('app.color.timeline_surface_muted'))
       .padding(12).borderRadius(14)
       .focusBox({ margin: LengthMetrics.vp(-2), strokeColor: ColorMetrics.resourceColor($r('app.color.timeline_text_primary')),
         strokeWidth: LengthMetrics.vp(2) })
@@ -346,7 +349,7 @@ export struct DiscoveryPane {
     Column({ space: 4 }) {
       Button('@' + post.username, { type: ButtonType.Normal })
         .id('discovery-live-post-author-' + post.id).width('100%').constraintSize({ minHeight: 48 })
-        .buttonStyle(ButtonStyleMode.TEXTUAL).padding({ left: 0, right: 0 })
+        .buttonStyle(ButtonStyleMode.TEXTUAL).hoverEffect(HoverEffect.Highlight).padding({ left: 0, right: 0 })
         .fontSize('15fp').fontWeight(FontWeight.Bold).fontColor($r('app.color.timeline_text_primary'))
         .focusBox({ margin: LengthMetrics.vp(-2), strokeColor: ColorMetrics.resourceColor($r('app.color.timeline_text_primary')),
           strokeWidth: LengthMetrics.vp(2) })
@@ -357,7 +360,7 @@ export struct DiscoveryPane {
           .fontColor($r('app.color.timeline_text_body')).wordBreak(WordBreak.BREAK_WORD)
           .maxLines(5).textOverflow({ overflow: TextOverflow.Ellipsis }).accessibilityLevel('no')
       }.id('discovery-live-post-' + post.id).width('100%').constraintSize({ minHeight: 48 })
-        .buttonStyle(ButtonStyleMode.TEXTUAL).padding({ left: 0, right: 0, top: 4, bottom: 8 })
+        .buttonStyle(ButtonStyleMode.TEXTUAL).hoverEffect(HoverEffect.Highlight).padding({ left: 0, right: 0, top: 4, bottom: 8 })
         .focusBox({ margin: LengthMetrics.vp(-2), strokeColor: ColorMetrics.resourceColor($r('app.color.timeline_text_primary')),
           strokeWidth: LengthMetrics.vp(2) })
         .accessibilityText('@' + post.username + '，' + (post.text || 'Threads 媒体帖子'))
@@ -376,6 +379,7 @@ export struct DiscoveryPane {
         ForEach(OFFICIAL_DISCOVERY_HANDLES, (handle: string) => {
           Button('@' + handle, { type: ButtonType.Capsule })
             .id('discovery-official-' + handle).constraintSize({ minHeight: 48 })
+            .hoverEffect(HoverEffect.Highlight)
             .padding({ left: 16, right: 16, top: 8, bottom: 8 })
             .fontSize('14fp').fontWeight(FontWeight.Medium)
             .fontColor(onAccentColorResource(this.themeAccent))
@@ -503,6 +507,13 @@ export struct DiscoveryPane {
         }.id('discovery-results').width('100%').layoutWeight(1).scrollBar(BarState.Auto).padding({ bottom: 16 })
       }.width('100%').height('100%').constraintSize({ maxWidth: 640 }).alignItems(HorizontalAlign.Start)
         .padding({ left: 18, right: 18, top: 10 })
-    }.width('100%').height('100%').backgroundColor($r('app.color.timeline_surface'))
+    }.width('100%').height('100%').alignItems(HorizontalAlign.Center)
+      .backgroundColor($r('app.color.timeline_surface'))
+      .onKeyEvent((event: KeyEvent): void => {
+        if (event.type === KeyType.Down && event.keyCode === KeyCode.KEYCODE_ESCAPE && this.query.length > 0) {
+          this.clearQuery(false);
+          event.stopPropagation();
+        }
+      })
   }
 }

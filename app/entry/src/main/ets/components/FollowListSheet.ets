@@ -1,3 +1,4 @@
+import { KeyCode } from '@kit.InputKit';
 import { NativeRecommendedUser } from '../model/ThreadsNativeClient';
 import { ThemeAccent, MotionStyle, accentColorResource, onAccentColorResource,
   motionPresetOf } from '../model/AppearanceConfig';
@@ -7,7 +8,7 @@ type FollowTab = 'followers' | 'following';
 const FOLLOW_TOUCH_SIZE: ConstraintSizeOptions = { minWidth: 48, minHeight: 48 };
 const FOLLOW_ROW_SIZE: ConstraintSizeOptions = { minHeight: 80 };
 const FOLLOW_BADGE_STACK: StackOptions = { alignContent: Alignment.BottomEnd };
-const FOLLOW_ELLIPSIS: TextOverflowOptions = { overflow: TextOverflow.Ellipsis };
+const FOLLOW_CONTENT_SIZE: ConstraintSizeOptions = { maxWidth: 640 };
 
 @Component
 export struct FollowListSheet {
@@ -52,7 +53,7 @@ export struct FollowListSheet {
   @Builder
   TabButton(tab: FollowTab, label: string, stableId: string) {
     Button(label).id(stableId).layoutWeight(1).constraintSize(FOLLOW_TOUCH_SIZE)
-      .buttonStyle(ButtonStyleMode.TEXTUAL).borderRadius(24)
+      .buttonStyle(ButtonStyleMode.TEXTUAL).hoverEffect(HoverEffect.Highlight).borderRadius(24)
       .fontSize('15fp').fontWeight(FontWeight.Medium)
       .fontColor(this.activeTab === tab ? onAccentColorResource(this.themeAccent) :
         $r('app.color.timeline_text_secondary'))
@@ -82,15 +83,16 @@ export struct FollowListSheet {
         }.width(48).height(48).accessibilityLevel('no')
         Column() {
           Text('@' + user.username).width('100%').fontSize('16fp').fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.timeline_text_primary')).maxLines(1).textOverflow(FOLLOW_ELLIPSIS)
+            .fontColor($r('app.color.timeline_text_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           Text(user.fullName || user.username).width('100%').fontSize('14fp')
-            .fontColor($r('app.color.timeline_text_secondary')).maxLines(1).textOverflow(FOLLOW_ELLIPSIS)
+            .fontColor($r('app.color.timeline_text_secondary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           Text(this.followerLabel(user.followerCount)).width('100%').fontSize('12fp')
             .fontColor($r('app.color.timeline_text_secondary'))
         }.layoutWeight(1).padding(12).alignItems(HorizontalAlign.Start)
       }.width('100%').alignItems(VerticalAlign.Center)
     }.width('100%').constraintSize(FOLLOW_ROW_SIZE).padding(0)
-      .buttonStyle(ButtonStyleMode.TEXTUAL).backgroundColor(Color.Transparent).borderRadius(16)
+      .buttonStyle(ButtonStyleMode.TEXTUAL).hoverEffect(HoverEffect.Highlight)
+      .backgroundColor(Color.Transparent).borderRadius(16)
       .accessibilityText('@' + user.username + '，' + (user.fullName || user.username) +
         (user.isVerified ? '，已认证，' : '，') + this.followerLabel(user.followerCount))
       .onClick((): void => { this.onOpenAuthor(user.username, user.userId); })
@@ -126,13 +128,14 @@ export struct FollowListSheet {
           .fontSize('22fp').fontWeight(FontWeight.Bold).layoutWeight(1)
           .fontColor($r('app.color.timeline_text_primary'))
         Button('关闭').id('follow-sheet-close').constraintSize(FOLLOW_TOUCH_SIZE)
+          .hoverEffect(HoverEffect.Highlight)
           .buttonStyle(ButtonStyleMode.TEXTUAL).fontColor($r('app.color.timeline_text_secondary'))
           .accessibilityText('关闭粉丝与关注列表').onClick((): void => { this.onClose(); })
-      }.width('100%').padding(8)
+      }.width('100%').constraintSize(FOLLOW_CONTENT_SIZE).padding(8)
       Row() {
         this.TabButton('followers', '粉丝', 'follow-sheet-tab-followers')
         this.TabButton('following', '关注中', 'follow-sheet-tab-following')
-      }.width('100%').padding(4).borderRadius(28)
+      }.width('100%').constraintSize(FOLLOW_CONTENT_SIZE).padding(4).borderRadius(28)
         .backgroundColor($r('app.color.timeline_surface_muted'))
       Scroll() {
         Column() {
@@ -176,8 +179,14 @@ export struct FollowListSheet {
             }
           }
         }.width('100%').padding(8)
-      }.width('100%').layoutWeight(1).scrollBar(BarState.Auto)
-    }.width('100%').height('100%').padding(16)
+      }.width('100%').constraintSize(FOLLOW_CONTENT_SIZE).layoutWeight(1).scrollBar(BarState.Auto)
+    }.width('100%').height('100%').padding(16).alignItems(HorizontalAlign.Center)
       .backgroundColor($r('app.color.timeline_surface'))
+      .onKeyEvent((event: KeyEvent): void => {
+        if (event.type === KeyType.Down && event.keyCode === KeyCode.KEYCODE_ESCAPE) {
+          this.onClose();
+          event.stopPropagation();
+        }
+      })
   }
 }

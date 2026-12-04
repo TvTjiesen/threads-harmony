@@ -1,6 +1,7 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import { MotionStyle, ThemeAccent, accentColorResource, onAccentColorResource } from '../model/AppearanceConfig';
 import { PublicPost, PublicPostPage } from '../model/ThreadsReader';
-import { OfficialAccountProfilePage, OfficialProfilePage, requestOfficialProfile } from '../model/OfficialThreadsReader';
+import { OfficialAccountProfilePage, OfficialProfilePage, isOfficialMediaUrl, requestOfficialProfile } from '../model/OfficialThreadsReader';
 import { fetchNativeAuthorPosts, fetchNativeAuthorProfile, mutateNativeFollow, NativeProfileSummary,
   NativeWriteResult } from '../model/ThreadsNativeClient';
 import { SESSION_LOGGED_IN_KEY } from '../model/ThreadsSessionManager';
@@ -32,11 +33,15 @@ export struct OfficialAuthorSheet {
   @State private refreshing: boolean = false;
   @State private needsLogin: boolean = false;
   @State private resolvedUserId: string = '';
+  @State private authorName: string = '';
   @State private authorBio: string = '';
+  @State private authorVerified: boolean = false;
+  @State private profileLoaded: boolean = false;
   @State private followerCount: number = 0;
   @State private isFollowing: boolean = false;
   @State private followBusy: boolean = false;
   @State private followNotice: string = '';
+  @State private originalsOnly: boolean = false;
   private requestVersion: number = 0;
   private mounted: boolean = false;
 
@@ -51,6 +56,7 @@ export struct OfficialAuthorSheet {
   }
 
   private usernameChanged(): void {
+    this.originalsOnly = false;
     if (this.mounted) { this.loadProfile(false, false); }
   }
 
@@ -85,7 +91,7 @@ export struct OfficialAuthorSheet {
 
   private async loadProfile(append: boolean, fromPull: boolean): Promise<void> {
     if (append && (!this.cursor || (this.sourceMode !== 'federated' && this.sourceMode !== 'native'))) { return; }
-    if ((this.loading || this.loadingMore) && !fromPull) { return; }
+    if ((this.loading || this.loadingMore) && append) { return; }
     const current: number = ++this.requestVersion;
     this.loading = !append;
     this.loadingMore = append;
@@ -96,6 +102,13 @@ export struct OfficialAuthorSheet {
       this.cursor = '';
       this.posts = [];
       this.resolvedUserId = this.userId;
+      this.authorName = '';
+      this.authorBio = '';
+      this.authorVerified = false;
+      this.profileLoaded = false;
+      this.followerCount = 0;
+      this.isFollowing = false;
+      this.followNotice = '';
     }
     try {
       if (append && this.sourceMode === 'native' && this.resolvedUserId) {
@@ -116,13 +129,16 @@ export struct OfficialAuthorSheet {
           if (current !== this.requestVersion) { return; }
           if (!summary.error) {
             this.resolvedUserId = summary.userId || this.userId;
+            this.authorName = summary.fullName;
             this.authorBio = summary.bio;
+            this.authorVerified = summary.isVerified;
+            this.profileLoaded = true;
             this.followerCount = summary.followerCount;
             this.isFollowing = summary.isFollowing;
           }
           const nativePosts: OfficialAccountProfilePage = await fetchNativeAuthorPosts(this.userId, '');
           if (current !== this.requestVersion) { return; }
-          if (nativePosts.posts.length > 0 && !nativePosts.error) {
+          if (!nativePosts.error && nativePosts.pagination !== 'login_required') {
             this.sourceMode = 'native';
             this.mergePosts(nativePosts.posts, nativePosts.nextCursor, false, 'Threads 账号直连主页');
             return;
@@ -184,56 +200,115 @@ export struct OfficialAuthorSheet {
     this.statusLabel = 'Threads 联邦公开主页';
   }
 
+  private authorAvatarUrl(): string {
+    const handle: string = this.username.trim().toLowerCase();
+    for (const post of this.posts) {
+      const avatarUrl: string = post.avatarUrl ?? '';
+      if (post.username.toLowerCase() === handle && isOfficialMediaUrl(avatarUrl)) { return avatarUrl; }
+    }
+    return '';
+  }
+
+  private verifiedAuthor(): boolean {
+    if (this.profileLoaded) { return this.authorVerified; }
+    const handle: string = this.username.trim().toLowerCase();
+    for (const post of this.posts) {
+      if (post.username.toLowerCase() === handle && post.isVerified !== undefined) { return post.isVerified === true; }
+    }
+    return isVerifiedThreadsHandle(this.username);
+  }
+
+  private hasOriginalPosts(): boolean {
+    return this.posts.some((post: PublicPost): boolean => (post.repostedBy ?? '').trim().length === 0);
+  }
+
   @Builder
   ProfileHeading() {
-    Row({ space: 14 }) {
-      Stack({ alignContent: Alignment.BottomEnd }) {
-        Stack() {
-          Circle().width(56).height(56).fill(avatarAccentForHandle(this.username))
-          Text(this.username.slice(0, 1).toUpperCase() || '@').width(56).height(56)
-            .fontSize('24fp').fontWeight(FontWeight.Bold).fontColor($r('app.color.timeline_on_avatar'))
-            .textAlign(TextAlign.Center).accessibilityLevel('no')
-        }.width(56).height(56)
-        if (isVerifiedThreadsHandle(this.username)) {
-          Text('✓').width(18).height(18).borderRadius(9)
-            .fontSize('12fp').fontWeight(FontWeight.Bold).fontColor(onAccentColorResource(this.themeAccent))
-            .textAlign(TextAlign.Center).backgroundColor(accentColorResource(this.themeAccent))
-            .border({ width: 1.5, color: $r('app.color.timeline_surface') })
-        }
-      }.width(56).height(56)
-      Column({ space: 4 }) {
-        Row({ space: 8 }) {
-          Text('@' + this.username).fontSize('21fp').fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.timeline_text_primary'))
-          if (isVerifiedThreadsHandle(this.username)) {
-            Text('✓').fontSize('12fp').fontWeight(FontWeight.Bold)
-              .fontColor(onAccentColorResource(this.themeAccent)).padding({ left: 5, right: 5, top: 2, bottom: 2 })
-              .backgroundColor(accentColorResource(this.themeAccent)).borderRadius(8)
+    Column({ space: 12 }) {
+      Row({ space: 14 }) {
+        Stack({ alignContent: Alignment.BottomEnd }) {
+          Stack() {
+            Circle().width(56).height(56).fill(avatarAccentForHandle(this.username))
+            Text(this.username.slice(0, 1).toUpperCase() || '@').width(56).height(56)
+              .fontSize('24fp').fontWeight(FontWeight.Bold).fontColor($r('app.color.timeline_on_avatar'))
+              .textAlign(TextAlign.Center).accessibilityLevel('no')
+            if (this.authorAvatarUrl().length > 0) {
+              Image(this.authorAvatarUrl()).width(56).height(56).objectFit(ImageFit.Cover)
+                .borderRadius(28).clip(true).accessibilityLevel('no')
+            }
+          }.width(56).height(56)
+          if (this.verifiedAuthor()) {
+            Text('✓').width(18).height(18).borderRadius(9)
+              .fontSize('12fp').fontWeight(FontWeight.Bold).fontColor(onAccentColorResource(this.themeAccent))
+              .textAlign(TextAlign.Center).backgroundColor(accentColorResource(this.themeAccent))
+              .border({ width: 1.5, color: $r('app.color.timeline_surface') }).accessibilityText('已认证作者')
           }
-        }.width('100%').alignItems(VerticalAlign.Center)
-        Text(this.statusLabel || '正在读取公开主页…').id('official-author-status')
-          .width('100%').fontSize('13fp').wordBreak(WordBreak.BREAK_WORD)
-          .fontColor($r('app.color.timeline_text_secondary'))
-        if (this.authorBio.length > 0) {
-          Text(this.authorBio).width('100%').fontSize('14fp').wordBreak(WordBreak.BREAK_WORD)
-            .fontColor($r('app.color.timeline_text_body'))
-        }
-        if (this.followerCount > 0) {
-          Text(`${this.followerCount} 位粉丝`).fontSize('13fp').fontColor($r('app.color.timeline_text_secondary'))
+        }.width(56).height(56)
+        Column({ space: 4 }) {
+          Text(this.authorName || this.username).width('100%').fontSize('21fp').fontWeight(FontWeight.Bold)
+            .wordBreak(WordBreak.BREAK_WORD).fontColor($r('app.color.timeline_text_primary'))
+          Text('@' + this.username).width('100%').fontSize('14fp').wordBreak(WordBreak.BREAK_WORD)
+            .fontColor($r('app.color.timeline_text_secondary'))
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      }.width('100%').alignItems(VerticalAlign.Top)
+      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(12), cross: LengthMetrics.vp(8) } }) {
+        if (this.profileLoaded) {
+          Text(`${this.followerCount} 位粉丝`).fontSize('14fp').fontWeight(FontWeight.Medium)
+            .padding({ top: 12, bottom: 12 }).fontColor($r('app.color.timeline_text_primary'))
         }
         if (this.resolvedUserId.length > 0) {
-          Button(this.isFollowing ? '已关注' : '关注').id('official-author-follow')
-            .buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minHeight: 44 })
-            .padding({ left: 16, right: 16 })
+          Button(this.followBusy ? '同步中…' : this.isFollowing ? '已关注' : '关注', { type: ButtonType.Capsule })
+            .id('official-author-follow').buttonStyle(ButtonStyleMode.TEXTUAL)
+            .constraintSize({ minWidth: 88, minHeight: 44 }).padding({ left: 16, right: 16 })
+            .fontSize('14fp').fontWeight(FontWeight.Medium).accessibilitySelected(this.isFollowing)
             .backgroundColor(this.isFollowing ? $r('app.color.timeline_surface_muted') : accentColorResource(this.themeAccent))
             .fontColor(this.isFollowing ? $r('app.color.timeline_text_primary') : onAccentColorResource(this.themeAccent))
             .enabled(!this.followBusy).onClick((): void => { this.toggleFollowAuthor(); })
         }
-        if (this.followNotice.length > 0) {
-          Text(this.followNotice).fontSize('12fp').fontColor($r('app.color.timeline_text_secondary'))
-        }
-      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-    }.width('100%').padding({ top: 12, bottom: 14 })
+      }.width('100%')
+      if (this.authorBio.length > 0) {
+        Text(this.authorBio).width('100%').fontSize('15fp').wordBreak(WordBreak.BREAK_WORD)
+          .fontColor($r('app.color.timeline_text_body'))
+      }
+      Text(this.statusLabel || '正在读取公开主页…').id('official-author-status')
+        .width('100%').fontSize('13fp').wordBreak(WordBreak.BREAK_WORD)
+        .fontColor($r('app.color.timeline_text_secondary'))
+      if (this.followNotice.length > 0) {
+        Text(this.followNotice).width('100%').fontSize('13fp').wordBreak(WordBreak.BREAK_WORD)
+          .fontColor($r('app.color.timeline_text_secondary'))
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 12, bottom: 14 })
+  }
+
+  @Builder
+  PostFilters() {
+    Row({ space: 8 }) {
+      Button('全部串文', { type: ButtonType.Capsule }).id('official-author-filter-all')
+        .layoutWeight(1).constraintSize({ minHeight: 48 }).padding({ left: 12, right: 12, top: 8, bottom: 8 })
+        .fontSize('14fp').fontWeight(this.originalsOnly ? FontWeight.Medium : FontWeight.Bold)
+        .labelStyle({ maxLines: 2 }).buttonStyle(ButtonStyleMode.TEXTUAL)
+        .backgroundColor(this.originalsOnly ? $r('app.color.timeline_surface_muted') : accentColorResource(this.themeAccent))
+        .fontColor(this.originalsOnly ? $r('app.color.timeline_text_primary') : onAccentColorResource(this.themeAccent))
+        .accessibilitySelected(!this.originalsOnly).onClick((): void => { this.originalsOnly = false; })
+      Button('仅看原创', { type: ButtonType.Capsule }).id('official-author-filter-originals')
+        .layoutWeight(1).constraintSize({ minHeight: 48 }).padding({ left: 12, right: 12, top: 8, bottom: 8 })
+        .fontSize('14fp').fontWeight(this.originalsOnly ? FontWeight.Bold : FontWeight.Medium)
+        .labelStyle({ maxLines: 2 }).buttonStyle(ButtonStyleMode.TEXTUAL)
+        .backgroundColor(this.originalsOnly ? accentColorResource(this.themeAccent) : $r('app.color.timeline_surface_muted'))
+        .fontColor(this.originalsOnly ? onAccentColorResource(this.themeAccent) : $r('app.color.timeline_text_primary'))
+        .accessibilitySelected(this.originalsOnly).onClick((): void => { this.originalsOnly = true; })
+    }.id('official-author-filters').width('100%').alignItems(VerticalAlign.Top).padding({ bottom: 8 })
+  }
+
+  @Builder
+  OriginalPostsNotice() {
+    if (this.originalsOnly && this.posts.length > 0 && !this.hasOriginalPosts() && !this.loading) {
+      ListItem() {
+        Text(this.cursor ? '已加载的串文均为转发，可继续加载更多或切换到全部串文。' : '暂时没有可显示的原创串文。')
+          .id('official-author-filter-empty').width('100%').fontSize('14fp').wordBreak(WordBreak.BREAK_WORD)
+          .fontColor($r('app.color.timeline_text_secondary')).padding({ top: 12, bottom: 20 })
+      }
+    }
   }
 
   @Builder
@@ -276,6 +351,7 @@ export struct OfficialAuthorSheet {
       Refresh({ refreshing: $$this.refreshing }) {
         List({ space: 8 }) {
           ListItem() { this.ProfileHeading() }
+          ListItem() { this.PostFilters() }
           if ((this.errorNotice || this.needsLogin) && this.posts.length === 0 && !this.loading) {
             ListItem() { this.ProfileNotice() }
           } else if (this.loading && this.posts.length === 0) {
@@ -297,12 +373,15 @@ export struct OfficialAuthorSheet {
                 .padding({ top: 12, bottom: 20 })
             }
           }
+          this.OriginalPostsNotice()
           ForEach(this.posts, (item: PublicPost): void => {
-            ListItem() {
-              LiveThreadsCard({ post: item, themeAccent: this.themeAccent, motionStyle: this.motionStyle,
-                liked: this.likedKeys.includes(item.id), saved: this.savedKeys.includes(item.id),
-                onOpenPost: this.onOpenPost, onToggleLike: this.onToggleLike,
-                onToggleSave: this.onToggleSave, onShare: this.onShare })
+            if (!this.originalsOnly || (item.repostedBy ?? '').trim().length === 0) {
+              ListItem() {
+                LiveThreadsCard({ post: item, themeAccent: this.themeAccent, motionStyle: this.motionStyle,
+                  liked: this.likedKeys.includes(item.id), saved: this.savedKeys.includes(item.id),
+                  onOpenPost: this.onOpenPost, onToggleLike: this.onToggleLike,
+                  onToggleSave: this.onToggleSave, onShare: this.onShare })
+              }
             }
           }, (item: PublicPost): string => item.id + ':' + item.permalink)
           if (this.cursor || this.loadingMore || this.errorNotice) {

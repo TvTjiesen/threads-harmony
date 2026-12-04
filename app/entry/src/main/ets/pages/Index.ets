@@ -18,6 +18,7 @@ const KEY_PROXY: string = 'proxy';
 const RESUME_PREF_NAME: string = 'threads_public_resume';
 const KEY_RESUME_TARGET: string = 'target';
 const LOAD_TIMEOUT_MS: number = 20000;
+const MOBILE_BROWSER_UA: string = 'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Mobile Safari/537.36';
 
 // ArkWeb overrides are shared by all Web components in this app, even across page instances.
 class AppProxyState {
@@ -469,6 +470,13 @@ struct Index {
     this.changeProxy('', false);
   }
 
+  private clearWebSessionData(): void {
+    try { webview.WebCookieManager.clearAllCookiesSync(); } catch (_e) {}
+    try { this.controller.removeCache(true); } catch (_e) {}
+    this.sessionDetected = false;
+    this.banner = '已清理网页缓存与 Cookie，可重新登录。';
+  }
+
   private beginLoading(key: string): void {
     const previousKey = this.activeMainFrame;
     this.finishLoading();
@@ -844,6 +852,12 @@ struct Index {
             .enabled(this.webReady && !this.proxyPending).onClick(() => { this.clearProxy(); })
         }.width('100%')
         Divider().color($r('app.color.timeline_border')).accessibilityLevel('no')
+        Button('清理网页缓存与 Cookie').id('web-clear-session')
+          .constraintSize({ minHeight: 48, maxWidth: '100%' }).buttonStyle(ButtonStyleMode.TEXTUAL)
+          .fontSize('15fp').fontColor($r('app.color.timeline_text_primary'))
+          .focusable(true).focusBox({ margin: LengthMetrics.vp(-2),
+            strokeColor: ColorMetrics.resourceColor($r('app.color.timeline_text_primary')), strokeWidth: LengthMetrics.vp(2) })
+          .onClick(() => { this.clearWebSessionData(); })
         Button('通过系统打开 Threads 网页').id('web-settings-browser')
           .constraintSize({ minHeight: 48, maxWidth: '100%' }).buttonStyle(ButtonStyleMode.TEXTUAL)
           .fontSize('15fp').labelStyle({ maxLines: 2 }).fontColor($r('app.color.timeline_text_primary'))
@@ -920,6 +934,7 @@ struct Index {
               webview.WebCookieManager.putAcceptCookieEnabled(true);
               webview.WebCookieManager.putAcceptThirdPartyCookieEnabled(true);
             } catch (_cookieError) {}
+            try { this.controller.setCustomUserAgent(MOBILE_BROWSER_UA); } catch (_uaErr) {}
             this.initializeNetwork();
           }
         })

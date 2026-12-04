@@ -1,5 +1,9 @@
 import { ColorMetrics, LengthMetrics, SegmentButtonV2Items, TabSegmentButtonV2 } from '@kit.ArkUI';
 import { accentColorResource, onAccentColorResource, ThemeAccent } from '../model/AppearanceConfig';
+import { PublicPost } from '../model/ThreadsReader';
+import { SESSION_LOGGED_IN_KEY } from '../model/ThreadsSessionManager';
+import { fetchNativeRecommendedUsers, fetchNativeSearchResults, NativeRecommendedUser,
+  NativeSearchPage } from '../model/ThreadsNativeClient';
 
 const OFFICIAL_DISCOVERY_HANDLES: string[] = ['threads', 'mosseri', 'zuck'];
 
@@ -31,11 +35,86 @@ export struct DiscoveryPane {
   onTopic: (topic: string) => void = (_topic: string): void => {};
   onPublicThreads: () => void = () => {};
   onOpenOfficialAuthor: (username: string) => void = (_username: string): void => {};
+  onOpenOfficialPost: (post: PublicPost) => void = (): void => {};
   @StorageProp('timelineFontScale') private fontScale: number = 1;
+  @StorageProp(SESSION_LOGGED_IN_KEY) @Watch('sessionChanged') private sessionLoggedIn: boolean = false;
+  @State private recommendedUsers: NativeRecommendedUser[] = [];
+  @State private recommendedLoading: boolean = false;
+  @State private recommendedNotice: string = '';
+  @State private liveSearchQuery: string = '';
+  @State private liveSearchLoading: boolean = false;
+  @State private liveSearchPage: NativeSearchPage = { posts: [], users: [], error: '', loginRequired: false };
 
   private readonly segments: SegmentButtonV2Items = new SegmentButtonV2Items([{ text: '帖子' }, { text: '作者' }]);
   private readonly searchController: SearchController = new SearchController();
   private readonly resultScroller: Scroller = new Scroller();
+  private recommendedRequestVersion: number = 0;
+  private liveSearchRequestVersion: number = 0;
+  private mounted: boolean = false;
+
+  aboutToAppear(): void {
+    this.mounted = true;
+    this.sessionChanged();
+  }
+
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.recommendedRequestVersion += 1;
+    this.liveSearchRequestVersion += 1;
+  }
+
+  private sessionChanged(): void {
+    if (!this.mounted) { return; }
+    this.recommendedRequestVersion += 1;
+    this.liveSearchRequestVersion += 1;
+    this.recommendedUsers = [];
+    this.recommendedLoading = false;
+    this.recommendedNotice = '';
+    this.liveSearchQuery = '';
+    this.liveSearchLoading = false;
+    this.liveSearchPage = { posts: [], users: [], error: '', loginRequired: false };
+    if (this.sessionLoggedIn) { this.loadRecommendedCreators(); }
+  }
+
+  private async loadRecommendedCreators(): Promise<void> {
+    if (!this.mounted || !this.sessionLoggedIn || this.recommendedLoading) { return; }
+    const current: number = ++this.recommendedRequestVersion;
+    this.recommendedLoading = true;
+    this.recommendedNotice = '';
+    try {
+      const users: NativeRecommendedUser[] = await fetchNativeRecommendedUsers();
+      if (!this.mounted || current !== this.recommendedRequestVersion || !this.sessionLoggedIn) { return; }
+      this.recommendedUsers = users;
+      if (users.length === 0) { this.recommendedNotice = '暂未获取到推荐创作者，请稍后再试。'; }
+    } catch (_error) {
+      if (this.mounted && current === this.recommendedRequestVersion && this.sessionLoggedIn) {
+        this.recommendedNotice = '推荐创作者暂不可用，请稍后重试。';
+      }
+    } finally {
+      if (this.mounted && current === this.recommendedRequestVersion) { this.recommendedLoading = false; }
+    }
+  }
+
+  private async loadLiveSearch(query: string): Promise<void> {
+    const cleanQuery: string = query.trim().slice(0, 120);
+    if (!this.mounted || cleanQuery.length === 0) { return; }
+    const current: number = ++this.liveSearchRequestVersion;
+    this.liveSearchQuery = cleanQuery;
+    this.liveSearchLoading = true;
+    this.liveSearchPage = { posts: [], users: [], error: '', loginRequired: false };
+    try {
+      const page: NativeSearchPage = await fetchNativeSearchResults(cleanQuery);
+      if (!this.mounted || current !== this.liveSearchRequestVersion) { return; }
+      this.liveSearchPage = page;
+    } catch (_error) {
+      if (this.mounted && current === this.liveSearchRequestVersion) {
+        this.liveSearchPage = { posts: [], users: [], error: 'Threads 实时搜索暂不可用，请稍后重试。',
+          loginRequired: false };
+      }
+    } finally {
+      if (this.mounted && current === this.liveSearchRequestVersion) { this.liveSearchLoading = false; }
+    }
+  }
 
   private hasQuery(): boolean {
     return this.query.trim().length > 0;
@@ -105,7 +184,7 @@ export struct DiscoveryPane {
         strokeWidth: LengthMetrics.vp(2) })
       .accessibilityText(this.mode === 1 ? '搜索示例作者' : '搜索本机和演示帖子')
       .onChange((value: string) => this.changeQuery(value))
-      .onSubmit((value: string) => this.submitQuery(value))
+      .onSubmit((value: string): void => { this.submitQuery(value); this.loadLiveSearch(value); })
   }
 
   @Builder
@@ -189,6 +268,106 @@ export struct DiscoveryPane {
   }
 
   @Builder
+  NativeAuthorRow(user: NativeRecommendedUser) {
+    Button({ type: ButtonType.Normal }) {
+      Column({ space: 4 }) {
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
+          space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(4) } }) {
+          Text(user.fullName || user.username).fontSize('16fp').fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.timeline_text_primary')).wordBreak(WordBreak.BREAK_WORD)
+          if (user.isVerified) {
+            Text('已认证').fontSize('11fp').fontWeight(FontWeight.Medium)
+              .fontColor(onAccentColorResource(this.themeAccent))
+              .backgroundColor(accentColorResource(this.themeAccent))
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 }).borderRadius(8)
+          }
+        }.width('100%')
+        Text('@' + user.username).width('100%').fontSize('14fp')
+          .fontColor($r('app.color.timeline_text_secondary')).wordBreak(WordBreak.BREAK_WORD)
+        Text(`${user.followerCount} 位粉丝`).width('100%').fontSize('13fp')
+          .fontColor($r('app.color.timeline_text_secondary'))
+      }.width('100%').alignItems(HorizontalAlign.Start)
+    }.id('discovery-native-author-' + user.userId).width('100%').constraintSize({ minHeight: 48 })
+      .buttonStyle(ButtonStyleMode.TEXTUAL).backgroundColor($r('app.color.timeline_surface_muted'))
+      .padding(12).borderRadius(14)
+      .focusBox({ margin: LengthMetrics.vp(-2), strokeColor: ColorMetrics.resourceColor($r('app.color.timeline_text_primary')),
+        strokeWidth: LengthMetrics.vp(2) })
+      .accessibilityGroup(true)
+      .accessibilityText(`${user.fullName || user.username}，@${user.username}${user.isVerified ? '，已认证' : ''}，${user.followerCount} 位粉丝`)
+      .accessibilityDescription('查看 Threads 作者主页')
+      .onClick((): void => { this.searchController.stopEditing(); this.onOpenOfficialAuthor(user.username); })
+  }
+
+  @Builder
+  RecommendedCreatorsHeader() {
+    Column({ space: 8 }) {
+      Text('为你推荐 Threads 创作者').fontSize('17fp').fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.timeline_text_primary'))
+      if (this.recommendedLoading) {
+        Row({ space: 8 }) {
+          LoadingProgress().width(20).height(20).color(accentColorResource(this.themeAccent)).accessibilityLevel('no')
+          Text('正在加载推荐创作者…').fontSize('14fp').fontColor($r('app.color.timeline_text_secondary'))
+        }
+      } else if (this.recommendedNotice.length > 0) {
+        Text(this.recommendedNotice).width('100%').fontSize('14fp')
+          .fontColor($r('app.color.timeline_text_secondary'))
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  LiveSearchStatus() {
+    Column({ space: 8 }) {
+      Text('Threads 实时搜索结果').id('discovery-live-results').width('100%').fontSize('17fp')
+        .fontWeight(FontWeight.Bold).fontColor($r('app.color.timeline_text_primary'))
+      if (this.liveSearchLoading) {
+        Row({ space: 8 }) {
+          LoadingProgress().width(20).height(20).color(accentColorResource(this.themeAccent)).accessibilityLevel('no')
+          Text('正在搜索 Threads…').fontSize('14fp').fontColor($r('app.color.timeline_text_secondary'))
+        }
+      } else if (!this.sessionLoggedIn || this.liveSearchPage.loginRequired) {
+        Text('请先登录 Threads 账号以查看实时搜索结果。').width('100%').fontSize('14fp')
+          .fontColor($r('app.color.timeline_text_secondary'))
+      } else if (this.liveSearchPage.error.length > 0) {
+        Text(this.liveSearchPage.error).width('100%').fontSize('14fp')
+          .fontColor($r('app.color.timeline_text_secondary'))
+      } else if (this.liveSearchPage.users.length === 0 && this.liveSearchPage.posts.length === 0) {
+        Text('未找到匹配的 Threads 用户或帖子，试试其他关键词。').width('100%').fontSize('14fp')
+          .fontColor($r('app.color.timeline_text_secondary'))
+      } else {
+        Text(`${this.liveSearchPage.users.length} 位匹配用户 · ${this.liveSearchPage.posts.length} 条帖子`)
+          .width('100%').fontSize('14fp').fontColor($r('app.color.timeline_text_secondary'))
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  LiveSearchPostCard(post: PublicPost) {
+    Column({ space: 4 }) {
+      Button('@' + post.username, { type: ButtonType.Normal })
+        .id('discovery-live-post-author-' + post.id).width('100%').constraintSize({ minHeight: 48 })
+        .buttonStyle(ButtonStyleMode.TEXTUAL).padding({ left: 0, right: 0 })
+        .fontSize('15fp').fontWeight(FontWeight.Bold).fontColor($r('app.color.timeline_text_primary'))
+        .focusBox({ margin: LengthMetrics.vp(-2), strokeColor: ColorMetrics.resourceColor($r('app.color.timeline_text_primary')),
+          strokeWidth: LengthMetrics.vp(2) })
+        .accessibilityText('查看 @' + post.username + ' 的 Threads 主页')
+        .onClick((): void => { this.searchController.stopEditing(); this.onOpenOfficialAuthor(post.username); })
+      Button({ type: ButtonType.Normal }) {
+        Text(post.text || '查看 Threads 媒体帖子').width('100%').fontSize('15fp')
+          .fontColor($r('app.color.timeline_text_body')).wordBreak(WordBreak.BREAK_WORD)
+          .maxLines(5).textOverflow({ overflow: TextOverflow.Ellipsis }).accessibilityLevel('no')
+      }.id('discovery-live-post-' + post.id).width('100%').constraintSize({ minHeight: 48 })
+        .buttonStyle(ButtonStyleMode.TEXTUAL).padding({ left: 0, right: 0, top: 4, bottom: 8 })
+        .focusBox({ margin: LengthMetrics.vp(-2), strokeColor: ColorMetrics.resourceColor($r('app.color.timeline_text_primary')),
+          strokeWidth: LengthMetrics.vp(2) })
+        .accessibilityText('@' + post.username + '，' + (post.text || 'Threads 媒体帖子'))
+        .accessibilityDescription('查看 Threads 帖子详情')
+        .onClick((): void => { this.searchController.stopEditing(); this.onOpenOfficialPost(post); })
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(12).borderRadius(14)
+      .backgroundColor($r('app.color.timeline_surface_muted'))
+  }
+
+  @Builder
   OfficialCreatorsStrip() {
     Column({ space: 8 }) {
       Text('热门 Threads 创作者').fontSize('17fp').fontWeight(FontWeight.Bold)
@@ -210,6 +389,21 @@ export struct DiscoveryPane {
   @Builder
   SearchScope() {
     Column({ space: 8 }) {
+      if (this.hasQuery()) {
+        Button('搜实时 Threads').id('discovery-live-search').width('100%').constraintSize({ minHeight: 48 })
+          .fontSize('15fp').fontWeight(FontWeight.Medium).labelStyle({ maxLines: 2 })
+          .fontColor(onAccentColorResource(this.themeAccent))
+          .backgroundColor(accentColorResource(this.themeAccent)).borderRadius(14)
+          .enabled(!this.liveSearchLoading || this.query.trim() !== this.liveSearchQuery)
+          .focusBox({ margin: LengthMetrics.vp(-2), strokeColor: ColorMetrics.resourceColor($r('app.color.timeline_text_primary')),
+            strokeWidth: LengthMetrics.vp(2) })
+          .accessibilityDescription('搜索 Threads 实时用户与帖子，需要登录账号')
+          .onClick((): void => { this.submitQuery(this.query); this.loadLiveSearch(this.query); })
+        if (!this.sessionLoggedIn) {
+          Text('登录 Threads 后可搜索实时用户与帖子。').width('100%').fontSize('13fp')
+            .fontColor($r('app.color.timeline_text_secondary'))
+        }
+      }
       if (this.queryOfficialHandle().length > 0) {
         Button('直达 @' + this.queryOfficialHandle() + ' 的 Threads 主页')
           .id('discovery-open-official-handle').width('100%').constraintSize({ minHeight: 48 })
@@ -270,6 +464,24 @@ export struct DiscoveryPane {
         this.SearchField()
         List({ scroller: this.resultScroller, space: 10 }) {
           ListItem() { this.SearchScope() }
+          if (!this.hasQuery() && this.sessionLoggedIn) {
+            ListItem() { this.RecommendedCreatorsHeader() }
+            ForEach(this.recommendedUsers, (user: NativeRecommendedUser): void => {
+              ListItem() { this.NativeAuthorRow(user) }
+            }, (user: NativeRecommendedUser): string => user.userId)
+          }
+          if (this.hasQuery() && this.liveSearchQuery === this.query.trim()) {
+            ListItem() { this.LiveSearchStatus() }
+            if (!this.liveSearchLoading && this.sessionLoggedIn && !this.liveSearchPage.loginRequired &&
+              this.liveSearchPage.error.length === 0) {
+              ForEach(this.liveSearchPage.users, (user: NativeRecommendedUser): void => {
+                ListItem() { this.NativeAuthorRow(user) }
+              }, (user: NativeRecommendedUser): string => user.userId)
+              ForEach(this.liveSearchPage.posts, (post: PublicPost): void => {
+                ListItem() { this.LiveSearchPostCard(post) }
+              }, (post: PublicPost): string => post.id)
+            }
+          }
           if (!this.hasQuery()) {
             ListItem() { this.PublicContentLink() }
           }

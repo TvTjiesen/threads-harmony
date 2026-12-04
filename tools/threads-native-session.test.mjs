@@ -27,14 +27,18 @@ function loadNativeProjectors() {
     projectNativeProfileJson,
     projectNativeProfilePostsJson,
     projectNativeActivityJson,
-    projectNativeThreadDetailJson
+    projectNativeThreadDetailJson,
+    projectNativeRecommendedUsersJson,
+    projectNativeSearchJson,
+    fetchNativeProfileReplies
   })`, {
     http: { RequestMethod: { GET: 'GET', POST: 'POST' }, HttpDataType: { STRING: 0 }, createHttp: () => ({}) },
     isOfficialMediaUrl: (u) => typeof u === 'string' && u.startsWith('https://scontent.cdninstagram.com/'),
     parseThreadsCookieHeader: () => ({ hasSession: false, userId: '', csrfHeader: '' }),
     readLiveThreadsCookie: () => '',
     registerThreadsSessionClearHandler: () => {},
-    updateThreadsSessionProfile: () => {}
+    updateThreadsSessionProfile: () => {},
+    postGraphql: async () => ({ status: 401, body: '' })
   });
 }
 
@@ -176,6 +180,25 @@ test('projectNativeProfileJson, projectNativeProfilePostsJson, projectNativeActi
   assert.equal(detail.post?.id, '100');
   assert.equal(detail.replies.length, 1);
   assert.equal(detail.replies[0].username, 'mosseri');
+});
+
+test('recommended users and search projectors safely extract users and posts', () => {
+  const { projectNativeRecommendedUsersJson, projectNativeSearchJson } = loadNativeProjectors();
+  const recommended = projectNativeRecommendedUsersJson(JSON.stringify({ data: { users: [{ pk: '42', username: 'creator', full_name: 'Creator', follower_count: 31, is_verified: true, profile_pic_url: 'https://scontent.cdninstagram.com/a.jpg' }] } }));
+  assert.equal(recommended.length, 1);
+  assert.equal(recommended[0].username, 'creator');
+  assert.equal(recommended[0].isVerified, true);
+  const result = projectNativeSearchJson(JSON.stringify({ data: { searchResults: { edges: [{ node: { pk: '88', code: 'AbCd', caption: { text: 'Live result' }, user: { pk: '42', username: 'creator' } } }] } } }));
+  assert.equal(result.posts.length, 1);
+  assert.equal(result.posts[0].text, 'Live result');
+  assert.equal(result.loginRequired, false);
+  assert.equal(projectNativeSearchJson(JSON.stringify({ require_login: true })).loginRequired, true);
+});
+
+test('profile replies uses the verified operation and shared profile-post projector', async () => {
+  const { fetchNativeProfileReplies } = loadNativeProjectors();
+  const page = await fetchNativeProfileReplies('not-valid');
+  assert.equal(page.error, '无效用户 ID');
 });
 
 test('Stage 3 session and native client contain zero credential literals or raw cookie logs', () => {

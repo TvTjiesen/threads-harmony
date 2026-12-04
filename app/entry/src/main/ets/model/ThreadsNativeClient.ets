@@ -17,12 +17,31 @@ const DOC_PROFILE_PAGE = '41203256789273838';
 const DOC_PROFILE_THREADS = '29091664617122586';
 const DOC_POST_DOWNWARD = '29107227388904895';
 const DOC_ACTIVITY_FEED = '28312166835125938';
+const DOC_RECOMMENDED_USERS = '29472718622323157';
+const DOC_SEARCH_RESULTS = '28768213336137323';
+const DOC_PROFILE_REPLIES = '29152436651093921';
 
 export interface BootstrapTokens {
   lsd: string;
   fbDtsg: string;
   viewerUsername: string;
   viewerName: string;
+}
+
+export interface NativeRecommendedUser {
+  userId: string;
+  username: string;
+  fullName: string;
+  isVerified: boolean;
+  followerCount: number;
+  avatarUrl: string;
+}
+
+export interface NativeSearchPage {
+  posts: AccountFeedPost[];
+  users: NativeRecommendedUser[];
+  error: string;
+  loginRequired: boolean;
 }
 
 export interface NativeProfileSummary {
@@ -368,6 +387,72 @@ export function projectNativeFeedJson(rawJson: string): OfficialAccountFeedPage 
   };
 }
 
+function projectRawRecommendedUser(raw: RawUser | undefined): NativeRecommendedUser | undefined {
+  const userId = asId(raw?.pk) || asId(raw?.id);
+  const username = (raw?.username ?? '').trim();
+  if (!userId || !/^[A-Za-z0-9_.]{1,30}$/.test(username)) { return undefined; }
+  const avatar = raw?.profile_pic_url ?? '';
+  return { userId, username, fullName: (raw?.full_name ?? '').trim(), isVerified: raw?.is_verified === true,
+    followerCount: typeof raw?.follower_count === 'number' && Number.isFinite(raw.follower_count) ? Math.max(0, Math.trunc(raw.follower_count)) : 0,
+    avatarUrl: avatar && isOfficialMediaUrl(avatar) ? avatar : '' };
+}
+
+export function projectNativeRecommendedUsersJson(rawJson: string): NativeRecommendedUser[] {
+  const parsed = parseGraphqlBody(rawJson);
+  if (!parsed || parsed.require_login) { return []; }
+  const users: NativeRecommendedUser[] = [];
+  const seen = new Set<string>();
+  const add = (raw: RawUser | undefined): void => {
+    const user = projectRawRecommendedUser(raw);
+    if (user && !seen.has(user.userId)) { seen.add(user.userId); users.push(user); }
+  };
+  const visit = (value: Object | undefined | null): void => {
+    if (value === null || value === undefined || typeof value !== 'object') { return; }
+    if (Array.isArray(value)) {
+      const list: Object[] = value as Object[];
+      for (const item of list) { visit(item); }
+      return;
+    }
+    const row: Record<string, Object> = value as Record<string, Object>;
+    const rawUser: RawUser = value as RawUser;
+    if (typeof rawUser.username === 'string') { add(rawUser); }
+    for (const key of Object.keys(row)) { visit(row[key]); }
+  };
+  visit(parsed.data);
+  return users.slice(0, 50);
+}
+
+export function projectNativeSearchJson(rawJson: string): NativeSearchPage {
+  const parsed = parseGraphqlBody(rawJson);
+  if (!parsed) { return { posts: [], users: [], error: '搜索响应格式异常，请稍后重试。', loginRequired: false }; }
+  if (parsed.require_login) { return { posts: [], users: [], error: '请先登录 Threads 账号以查看实时搜索结果。', loginRequired: true }; }
+  const posts: AccountFeedPost[] = [];
+  const users: NativeRecommendedUser[] = [];
+  const seenPosts = new Set<string>();
+  const seenUsers = new Set<string>();
+  const visit = (value: Object | undefined | null): void => {
+    if (value === null || value === undefined || typeof value !== 'object') { return; }
+    if (Array.isArray(value)) {
+      const list: Object[] = value as Object[];
+      for (const item of list) { visit(item); }
+      return;
+    }
+    const row: Record<string, Object> = value as Record<string, Object>;
+    const rawPost: RawPost = value as RawPost;
+    const rawUser: RawUser = value as RawUser;
+    if (rawPost.pk !== undefined && rawPost.user) {
+      const post = projectRawPost(rawPost);
+      if (post && !seenPosts.has(post.id)) { seenPosts.add(post.id); posts.push(post); }
+    } else if (typeof rawUser.username === 'string') {
+      const user = projectRawRecommendedUser(rawUser);
+      if (user && !seenUsers.has(user.userId)) { seenUsers.add(user.userId); users.push(user); }
+    }
+    for (const key of Object.keys(row)) { visit(row[key]); }
+  };
+  visit(parsed.data);
+  return { posts: posts.slice(0, 50), users: users.slice(0, 50), error: '', loginRequired: false };
+}
+
 export function projectNativeProfileJson(rawJson: string): NativeProfileSummary {
   const parsed = parseGraphqlBody(rawJson);
   const user = parsed?.data?.user ?? parsed?.data?.userData?.user;
@@ -627,6 +712,25 @@ interface ProfileVarsInput {
   first?: number;
 }
 
+interface ProfileRepliesVarsInput {
+  userID: string;
+  after?: string;
+  first?: number;
+}
+
+interface SearchVarsInput {
+  query: string;
+  count: number;
+}
+
+interface ProfileRepliesQueryInput {
+  user: ProfileRepliesVarsInput;
+}
+
+interface RecommendedVarsInput {
+  surface: string;
+}
+
 interface PostVarsInput {
   postID: string;
 }
@@ -675,6 +779,34 @@ export async function fetchNativeAuthorProfile(userId: string): Promise<NativePr
     return { userId: userId, username: '', fullName: '', bio: '', followerCount: 0, isVerified: false, isFollowing: false, error: '无法读取用户资料。' };
   }
   return projectNativeProfileJson(reply.body);
+}
+
+export async function fetchNativeRecommendedUsers(): Promise<NativeRecommendedUser[]> {
+  const vars: RecommendedVarsInput = { surface: 'discover' };
+  const reply = await postGraphql('/graphql/query', 'BarcelonaSearchRecommendedUsersQuery', DOC_RECOMMENDED_USERS, JSON.stringify(vars));
+  return reply.status === 200 && reply.body ? projectNativeRecommendedUsersJson(reply.body) : [];
+}
+
+export async function fetchNativeSearchResults(query: string): Promise<NativeSearchPage> {
+  const cleanQuery = query.trim().slice(0, 120);
+  if (!cleanQuery) { return { posts: [], users: [], error: '', loginRequired: false }; }
+  const parsedCookie = parseThreadsCookieHeader(readLiveThreadsCookie());
+  if (!parsedCookie.hasSession) { return { posts: [], users: [], error: '请登录 Threads 账号后搜索实时内容。', loginRequired: true }; }
+  const vars: SearchVarsInput = { query: cleanQuery, count: 20 };
+  const reply = await postGraphql('/graphql/query', 'BarcelonaSearchResultsQuery', DOC_SEARCH_RESULTS, JSON.stringify(vars));
+  if (reply.status === 401 || reply.status === 403) { return { posts: [], users: [], error: '请先登录 Threads 账号以查看实时搜索结果。', loginRequired: true }; }
+  if (reply.status !== 200 || !reply.body) { return { posts: [], users: [], error: 'Threads 实时搜索暂不可用。', loginRequired: false }; }
+  return projectNativeSearchJson(reply.body);
+}
+
+export async function fetchNativeProfileReplies(userId: string, cursor: string = ''): Promise<OfficialAccountProfilePage> {
+  const cleanId = userId.trim();
+  if (!/^[0-9]{1,30}$/.test(cleanId)) { return { posts: [], nextCursor: '', pagination: 'end', error: '无效用户 ID' }; }
+  const vars: ProfileRepliesVarsInput = cursor ? { userID: cleanId, after: cursor, first: 15 } : { userID: cleanId, first: 15 };
+  const reply = await postGraphql('/graphql/query', 'BarcelonaProfileRepliesTabDirectQuery', DOC_PROFILE_REPLIES, JSON.stringify(vars));
+  if (reply.status === 401 || reply.status === 403) { return { posts: [], nextCursor: '', pagination: 'login_required', error: '请先登录 Threads 账号。' }; }
+  if (reply.status !== 200 || !reply.body) { return { posts: [], nextCursor: '', pagination: 'end', error: '无法读取作者回复列表。' }; }
+  return projectNativeProfilePostsJson(reply.body);
 }
 
 export async function fetchNativeAuthorPosts(userId: string, cursor: string = ''): Promise<OfficialAccountProfilePage> {

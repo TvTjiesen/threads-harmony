@@ -2533,6 +2533,7 @@ struct Timeline {
       onAuthor: (id: string) => this.openAuthor(id),
       onTopic: (topic: string) => { this.searchQuery = topic; this.discoveryMode = 0; },
       onPublicThreads: () => this.openPublicThreads(),
+      onOpenOfficialPost: (post: PublicPost) => this.openOfficialThreadDetail(post),
       onOpenOfficialAuthor: (username: string) => this.openOfficialAuthor(username) })
   }
 
@@ -2546,6 +2547,7 @@ struct Timeline {
       sessionLoggedIn: this.sessionLoggedIn,
       sessionUsername: this.sessionUsername,
       sessionFollowers: this.sessionFollowers,
+      onOpenOfficialPost: (post: PublicPost) => this.openOfficialThreadDetail(post),
       onMediaMode: (value: number) => { this.profileMediaMode = value; },
       hasItems: this.libraryMode === 3 ? this.localReplies.length > 0 : this.profilePosts().length > 0,
       busy: this.libraryLoading || this.libraryBusy || this.identityBusy,

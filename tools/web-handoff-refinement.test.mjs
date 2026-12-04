@@ -362,3 +362,57 @@ test('error -3 keeps recovery state, while a completed progress clears busy and 
   assert.equal(progress.watchdogs.size, 0, 'a completed load cancels the 20s watchdog');
   assert.match(progress.page.banner, /^$/, 'a completed load must not raise a failure banner');
 });
+
+test('onControllerAttached tries the mobile Chrome UA and clearWebSessionData resets cookies, cache and banner', () => {
+  const mobileUa = 'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Mobile Safari/537.36';
+  const uas = [];
+  const removedCaches = [];
+  const loads = [];
+  let cookiesCleared = 0;
+  const webEvents = new Map();
+  const Index = vm.runInNewContext(script, {
+    url: { URL: { parseURL: value => new URL(value) } },
+    webview: {
+      WebviewController: class {
+        setCustomUserAgent(value) { uas.push(value); }
+        loadUrl(value) { loads.push(value); }
+        stop() {}
+        removeCache(clearRom) { removedCaches.push(clearRom); }
+      },
+      WebCookieManager: {
+        putAcceptCookieEnabled() {},
+        putAcceptThirdPartyCookieEnabled() {},
+        clearAllCookiesSync() { cookiesCleared += 1; },
+        fetchCookieSync() { return ''; },
+        saveCookieAsync() {},
+      },
+    },
+    preferences: { getPreferencesSync: () => ({ getSync: (_key, fallback) => fallback }) },
+    getContext: page => page,
+    setTimeout: () => 0,
+    clearTimeout() {},
+    Divider: () => chain(),
+    LoadingProgress: () => chain(),
+    ButtonStyleMode: { TEXTUAL: 'textual' },
+    MixedMode: { None: 'none' },
+    $r: value => value,
+    Web: () => chain({}, (key, value) => { if (key.startsWith('on')) webEvents.set(key, value); }),
+    Button: () => chain(),
+  });
+  const page = new Index();
+  page.getUIContext = () => ({ getHostContext: () => ({}) });
+  page.build();
+  const attached = webEvents.get('onControllerAttached');
+  assert.equal(typeof attached, 'function', 'missing ArkWeb onControllerAttached callback');
+  attached();
+  assert.deepEqual(uas, [mobileUa], 'attachment must attempt to set the mobile Chrome UA');
+  assert.deepEqual(loads, [home], 'attachment still starts the initial navigation');
+
+  page.sessionDetected = true;
+  page.banner = '';
+  page.clearWebSessionData();
+  assert.equal(cookiesCleared, 1, 'clearWebSessionData must clear all cookies once');
+  assert.deepEqual(removedCaches, [true], 'clearWebSessionData must clear the web cache');
+  assert.equal(page.sessionDetected, false, 'clearing the session resets the detected login flag');
+  assert.match(page.banner, /已清理网页缓存与 Cookie/, 'clearing the session must surface a re-login banner');
+});

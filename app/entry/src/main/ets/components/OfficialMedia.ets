@@ -7,6 +7,8 @@ struct OfficialImageFrame {
   @Prop label: string = '';
   @State private failed: boolean = false;
   @State private loaded: boolean = false;
+  @State private previewOpen: boolean = false;
+  @State private previewScale: number = 1;
   private mounted: boolean = false;
 
   aboutToAppear(): void { this.mounted = true; }
@@ -17,6 +19,21 @@ struct OfficialImageFrame {
     if (this.mounted && !this.failed && status === 1) { this.loaded = true; }
   }
 
+  private togglePreviewZoom(): void { this.previewScale = this.previewScale > 1 ? 1 : 2.2; }
+
+  @Builder
+  FullscreenPreview() {
+    Stack() {
+      Image(officialMediaSource(this.uri)).width('100%').height('100%').objectFit(ImageFit.Contain)
+        .scale({ x: this.previewScale, y: this.previewScale }).accessibilityText(this.label || '全屏图片预览')
+        .gesture(PinchGesture().onActionUpdate((event: GestureEvent) => { this.previewScale = Math.min(3, Math.max(1, event.scale)); }))
+        .gesture(TapGesture({ count: 2 }).onAction(() => this.togglePreviewZoom()))
+      Button('关闭').id('official-preview-close').width(48).height(48).position({ x: '88%', y: 32 })
+        .accessibilityText('关闭全屏图片预览').onClick(() => { this.previewOpen = false; this.previewScale = 1; })
+      Text('1 / 1').id('official-preview-page').position({ x: '50%', y: '92%' }).fontSize('14fp').fontColor(Color.White)
+    }.width('100%').height('100%').backgroundColor(Color.Black)
+  }
+
   build() {
     Stack() {
       if (!this.failed && isOfficialMediaUrl(this.uri)) {
@@ -25,6 +42,8 @@ struct OfficialImageFrame {
           .accessibilityText(this.label || '官方公开帖子图片')
           .onError(() => { this.imageFailed(); })
           .onComplete((event) => { this.imageCompleted(event?.loadingStatus); })
+          .onClick(() => { this.previewOpen = true; this.previewScale = 1; })
+          .bindContentCover(this.previewOpen, this.FullscreenPreview())
       } else {
         Text('图片暂时无法加载').id('official-image-error').fontColor($r('app.color.timeline_text_secondary'))
       }

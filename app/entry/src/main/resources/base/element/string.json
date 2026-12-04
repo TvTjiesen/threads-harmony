@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "Threads for HarmonyOS entry"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "Threads for HarmonyOS"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "Threads for HarmonyOS"
+    }
+  ]
+}

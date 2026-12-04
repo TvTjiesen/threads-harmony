@@ -4,15 +4,31 @@
 
 交付可在 Pura X View 上独立安装、启动和日常使用的非官方 HarmonyOS 应用。ArkTS/ArkUI 负责原生界面和系统集成；在有稳定、受支持的数据能力前，Threads 官方网页负责内容与消息。安装原生 HAP 不等于所有页面都已原生实现。以用户账号在官方客户端的实际行为为对照；不把不可访问的数据能力、受限系统权限或网页推送算作已实现。
 
-**目标设备**：Pura X View（手机/折叠形态），MatePad Edge（平板形态及其 PC 环境），后续其他 HarmonyOS 手机、平板、2in1。Windows 是主工程仓库和构建/真机调试站；MatePad Edge 是白天的远程工作站和离线/模拟验证设备。手机不在手时，进度不能停在要求手机才能做的任务上。手机最终真机通过仍是发布门槛。
+**手机优先**：Pura X View 是首个真机验收目标。Windows DSH 主做开发、审查、回归与 ArkTS 编译；HarmonyOS 7.0.0 手机模拟器已用于签装、窄屏布局和启动/重试验证；不能替代 Pura X View 的折叠、真实网络和登录验收。MatePad Edge 保留平板/2in1 补充验证及本机构建能力；WorkBuddy 只执行固定版本的小任务，不作为手机进度的前置。手机真机验收仍是发布门槛。
+
+## 当前整合候选与后续路线
+
+[产品路线与下一批五项](docs/product-roadmap.md)明确日用版门槛、验收步骤、设备分工及官方授权前置条件。设备就绪流程见[设备与官网验收](docs/device-readiness.md)。以下表格保留为 `native-experience-rc` 的历史范围，不代表这些项目均已在实机完成。
+
+## 本轮五项范围
+
+| 顺序 | 任务 | 验收条件 |
+| --- | --- | --- |
+| 1 | 信息流与讨论阅读体验打磨：统一帖子、回复摘要、空态和互动反馈，继续优先用公开 ArkUI/HDS 控件。 | 从首页或其他栏目进入同一条回复并返回，目标、来源和读位都正确；深色、大字、减少动效各有实测记录。 |
+| 2 | 发现与「我的」：统一搜索提交与清空、筛选、资料编辑和内容管理的反馈。 | 搜索无结果可恢复；清空或返回不串本机/官方结果；编辑失败保留输入，删除与隐藏不会误操作其他帖子。 |
+| 3 | 折叠与多窗：根据可用宽度调整导航与阅读列，补键鼠焦点和系统返回。 | 窄窗往返、单双栏重排不丢读位；硬件可用时单独测 Pura X View 折展及 MatePad 分屏，不用模拟器结果代替。 |
+| 4 | 媒体、动效与发布前性能：覆盖图集、多段视频、后台暂停、缩略图与长列表。 | 记录冷启动和滚动基线；返回保持媒体位置、后台不自动续播，系统减少动效与无障碍可用。 |
+| 5 | 真实 Threads 接入验收：等用户网络可用与 Meta 授权后，先对照系统浏览器/ArkWeb，再测官方只读。 | 以实际 HTTPS 响应、授权状态、关键词与公开用户名结果及分页为凭；未授权和失败有清楚降级，不承诺原生首页流、登录同步或发帖。 |
+
+第 1–4 步可离线推进，第 5 步有独立外部前置条件。每轮用固定提交交付，并更新这五步和 MatePad Edge 验收提示词。
 
 ## 开发、共享和设备策略
 
 - 同一份源代码和 Git 历史是进度事实源；项目内 `STATUS.md` 记录当前阶段、设备/SDK、构建与未验证项，`TEST-MATRIX.md` 记录可复现的设备结果。每个工作段结束更新它们。项目初始化为独立 Git 仓库，避免与工作区其他材料混在一起。
-- Windows DSH 仓库与 MatePad CodeArts 工作区是不同文件系统，不能假设目录直连或共享。CodeArts 本机实测工作区为 `/storage/Users/currentUser/Download/aitest`，且已能调用系统 CLT/Hvigor 并构建 API 26 原型；详细构建证据见 `STATUS.md`。MatePad CodeArts 已通过认证 GitHub MCP 完成一次真实私库读写和源码交接；已验证固定源码提交为 `f0caae1554dfbe691be9b9690bd59e007e4a14e6`，父提交 `6b5cdfac4315f9deb642bedacf69af8aa9dc8f9c`。CodeArts 沙箱虽没有 Git 命令行，但 MCP 能读写指定路径；接下来验证同提交在 MatePad 独立目录重建。Windows 已通过 GitHub API/fetch 获取该提交。交接时先 pull、检查变更、再提交/push，禁止两端同时编辑同一分支。不要把私人签名密钥、账号会话或个人聊天内容提交或同步到云端。
-- MatePad Edge CodeArts（HarmonyOS PC 本机应用沙箱）已实测可调用系统 CLT 的 Node、Hvigor、ohpm、hdc、codelinter，并构建独立 Stage/API 26 ArkWeb 原型；此前报告中的沙箱工具缺失不能代表当前工作区/构建调用不可用。当前已知能力是代码生成/编辑、本机 Hvigor 构建与构建日志反馈；签名、模拟器、本机 HAP 安装/设备调试仍待验证。模拟器尺寸测试不能证明真实通知或折叠硬件行为。
+- Windows DSH 仓库与 MatePad CodeArts 工作区是不同文件系统，不能假设目录直连或共享。CodeArts 本机实测工作区为 `/storage/Users/currentUser/Download/aitest`，且已能调用系统 CLT/Hvigor 并构建 API 26 原型；详细构建证据见 `STATUS.md`。MatePad CodeArts 已通过认证 GitHub MCP 完成一次真实私库读写和源码交接；已验证固定源码提交为 `f0caae1554dfbe691be9b9690bd59e007e4a14e6`，父提交 `6b5cdfac4315f9deb642bedacf69af8aa9dc8f9c`。CodeArts 沙箱虽没有 Git 命令行，但 MCP 能读写指定路径；该提交已在 MatePad 独立目录重建（另补两个本机图标），Windows 已核验构建回执。交接时读取固定 SHA、核对变更、在独立分支提交结果，禁止两端同时编辑同一分支。不要把私人签名密钥、账号会话或个人聊天内容提交或同步到云端。
+- MatePad Edge CodeArts（HarmonyOS PC 本机应用沙箱）已实测可调用系统 CLT 的 Node、Hvigor、ohpm、hdc、codelinter，并通过认证 GitHub MCP 读取固定源码、在独立目录构建和回写结果。部分固定版已在 MatePad 签名、安装和运行，具体覆盖范围见[测试矩阵](TEST-MATRIX.md)；旧包签装不能代替当前整合候选的验收。模拟器尺寸测试不能证明真实通知或折叠硬件行为。
 - Pura X View 在手时：真机安装、Threads 登录和消息、文件选择、系统分享、推送/后台、折叠形态、最终功耗与性能验收。记录系统/API/工具版本及结果。
-- MatePad Edge CodeArts 本机环境已核实为 HarmonyOS PC 应用沙箱，系统 `QXS-W00 7.0.0.111(SP16C00E111R5P5)` / OpenHarmony 7.0.0.111 / API 26；不是 Windows/云桌面，且不具备 SDK/Hvigor/HDC。CodeArts 的详细设备与工具能力见用户提供的 [CodeArts-HarmonyOS-PC-能力核实报告.md](</C:/Users/杰森/Documents/xwechat_files/wxid_ilhkddulxklw22_4e1a/msg/file/2026-11/CodeArts-HarmonyOS-PC-能力核实报告.md>)。MatePad 可作 PC 形态运行目标，但报告并未证明本工程 HAP 可安装运行；待 Windows DevEco 产出后单独验证，不替代 Pura X View 折叠手机验收。
+- MatePad Edge 系统记录为 `QXS-W00 7.0.0.111(SP16C00E111R5P5)` / OpenHarmony 7.0.0.111 / API 26，不是 Windows/云桌面。早期沙箱报告的“无 SDK/Hvigor/HDC”已被后续 CLT 实测取代；本机 Node/Hvigor 构建及 DevEco GUI 对独立探针签名、安装、启动均有证据。当前修复候选仍需独立编译和设备验收，不替代 Pura X View 折叠手机验收。
 
 ## Android 与多设备架构
 
@@ -26,8 +42,8 @@ ArkTS 和 Android Kotlin 的界面/平台 API 并不能因为放进一个仓库�
 
 | 阶段 | 实现 | 通过条件 |
 | --- | --- | --- |
-| P0：工具链与真机可行性 | MatePad CodeArts 产码与 Git GUI 同步；Windows DevEco 6.0.0+ Stage 模板构建/签名/模拟与 ArkWeb 原型；Pura X 安装验收 | 模板可复现构建；手机签名安装、日志可读；五项核心流程逐项有证据；MatePad PC 端 HAP 安装/运行能力单独记实测状态 |
-| P1：日用版 | 会话续用、返回与安全外链、文件选择/媒体、网络错误恢复；原生导航和设置 | 冷启动/前后台不丢会话；浏览、回复、关注、私信、群聊无阻断；无消息/令牌进日志 |
+| P0：ArkWeb 首屏可用性 | `2d106031f2fa6d0bd8018b053abaf9e257f40513` 已由 MatePad 精确构建通过；后续代理单锁/超时修复候选 `5e4d5abf46247fc5c6c5ee693b0f004d482d9d38` 已在 MatePad 独立目录构建通过，exit 0，未签名 HAP 62,003 字节；回执由 Windows 核验。DSH 主写/排错，WorkBuddy 只按固定 SHA 编译 | 当前候选本机编译成功；用户通过 DevEco 签名、安装启动；离线有明确提示，用户自备网络下显示 Threads 页面或官方入口；签名材料仅留本机 |
+| P1：日用版 | 会话续用、返回与安全外链、文件选择/媒体、网络代理入口与错误恢复；原生导航和设置 | 冷启动/前后台不丢会话；浏览、回复、关注、私信、群聊无阻断；无消息/令牌进日志 |
 | P2：鸿蒙设备体验 | 折叠/展开、MatePad Edge 分栏、2in1窗口缩放、系统分享、深色模式、字号、无障碍、触控笔/键鼠 | 尺寸与输入矩阵通过；窗口变化不丢位置；大字号不截断；硬件相关功能有真机记录 |
 | P3：选择性原生化 | 只将有稳定、受支持数据访问的模块逐个替成 ArkUI；另起 Android UI/兼容性技术验证 | 每次替换都对照功能、分页、错误和性能；Android 最低版本、构建链及安全策略经独立 spike 记录 |
 | P4：系统能力与发行 | Android MVP、推送/角标/服务卡片/跨设备、性能/隐私/签名/分发 | 明确每个功能所需授权与机型；升级保留数据、退出清理、回滚和可复现构建过验收 |

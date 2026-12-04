@@ -742,6 +742,7 @@ interface ActivityVarsInput {
 interface TextPostAppInfoInput {
   reply_control: number;
   reply_id?: string;
+  quoted_post_id?: string;
 }
 
 export async function fetchNativeAccountFeed(variant: AccountFeedVariant, cursor: string = '',
@@ -921,6 +922,15 @@ export async function mutateNativeFollow(userId: string, follow: boolean): Promi
   return postRestMutation(`/api/v1/friendships/${action}/${encodeURIComponent(cleanId)}/`, [['user_id', cleanId]]);
 }
 
+export async function mutateNativeRepost(postId: string, repost: boolean): Promise<NativeWriteResult> {
+  const cleanId = postId.trim();
+  if (!/^[A-Za-z0-9_-]{1,120}$/.test(cleanId)) {
+    return { ok: false, id: '', error: '无效帖子编号。', loginRequired: false };
+  }
+  const path: string = repost ? '/api/v1/repost/create_repost/' : '/api/v1/repost/delete_text_app_repost/';
+  return postRestMutation(path, [['media_id', cleanId]]);
+}
+
 export async function mutateNativePublishTextPost(caption: string, replyToPostId: string = ''): Promise<NativeWriteResult> {
   const trimmed = caption.trim();
   if (trimmed.length === 0 || trimmed.length > 500) {
@@ -934,6 +944,23 @@ export async function mutateNativePublishTextPost(caption: string, replyToPostId
     ['caption', trimmed],
     ['publish_mode', 'text_post'],
     ['text_post_app_info', textInfo]
+  ]);
+}
+
+export async function mutateNativeQuotePost(caption: string, quotedPostId: string): Promise<NativeWriteResult> {
+  const trimmed = caption.trim();
+  if (trimmed.length === 0 || trimmed.length > 500) {
+    return { ok: false, id: '', error: '引用正文长度需在 1 至 500 字之间。', loginRequired: false };
+  }
+  const cleanQuotedId = quotedPostId.trim();
+  if (!/^[A-Za-z0-9_-]{1,120}$/.test(cleanQuotedId)) {
+    return { ok: false, id: '', error: '无效的引用帖子编号。', loginRequired: false };
+  }
+  const infoObj: TextPostAppInfoInput = { reply_control: 0, quoted_post_id: cleanQuotedId };
+  return postRestMutation('/api/v1/media/configure_text_only_post/', [
+    ['caption', trimmed],
+    ['publish_mode', 'text_post'],
+    ['text_post_app_info', JSON.stringify(infoObj)]
   ]);
 }
 

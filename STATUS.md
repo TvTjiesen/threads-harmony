@@ -1,17 +1,17 @@
 # 项目状态
 
-## 当前状态快照（2026-12-04 · 成熟消费级 App 路线 · Wave 3 全站搜索 / 看图缩放 / 个人串文同步 / 登录环境加固落地）
+## 当前状态快照（2026-12-04 · 成熟消费级 App 路线 · Wave 4 转发引用 / 个人与作者回复 Tab / 多草稿箱 / 看图分享保存落地）
 
-- **唯一有效分支与基线**：`threads-protocol-capture`（工作树 `C:\tmp\threads-protocol-capture`，按「完全成熟可交付消费级 HarmonyOS Threads App」口径，当前真实总进度 **72%**）。
-- **本轮实证落地（签名 HAP `2,746,256 B` 实机验收通过，SHA-256 `6D4C37F7...`）**：
-  - ✅ **ArkWeb 登录环境兼容加固（Track A · CodeArts）**：[Index.ets](app/entry/src/main/ets/pages/Index.ets) 及镜像 [overlay/Index.ets](overlay/entry/src/main/ets/pages/Index.ets) 接入标准移动 Chrome 兼容 `User-Agent`（`setCustomUserAgent`），并在网络设置页新增「清理网页缓存与 Cookie」（`web-clear-session`）一键重置受污染登录态（已在模拟器实测点击并回显提示）。
-  - ✅ **全站实时搜索 + 推荐创作者 + 原生图片全屏缩放查看器（Track B · Casa-Sol + 星驰）**：[ThreadsNativeClient.ets](app/entry/src/main/ets/model/ThreadsNativeClient.ets) 落地 HAR 核实 `BarcelonaSearchRecommendedUsersQuery`（`29472718622323157`）、`BarcelonaProfileRepliesTabDirectQuery`（`29152436651093921`）与 `fetchNativeSearchResults`；[DiscoveryPane.ets](app/entry/src/main/ets/components/DiscoveryPane.ets) 接入推荐创作者卡片与实时全站搜索结果并接通 `Timeline.ets` 详情跳转；[OfficialMedia.ets](app/entry/src/main/ets/components/OfficialMedia.ets) 落地点击图片全屏沉浸预览（双指捏合缩放 1x–3x + 双击缩放 + 关闭按钮）。
-  - ✅ **个人中心真实串文同步 + 作者页视觉与筛选升级（Track C · 星驰）**：[LibraryHub.ets](app/entry/src/main/ets/components/LibraryHub.ets) 登录后自动拉取并渲染真实简介与「我的 Threads 实时串文」流（刷新 / cursor 分页 / 点进详情）；[OfficialAuthorSheet.ets](app/entry/src/main/ets/components/OfficialAuthorSheet.ets) 升级头部认证与粉丝数排版并新增「全部串文 / 仅看原创」即时筛选。
-  - ✅ **全量验证与零凭据门禁**：全仓 Node 回归 **394/394 PASS**、`release-readiness-check` **8/8 PASS**、`CompileArkTS` 0 Error（签名 HAP `2,746,256 B`）；API 26 模拟器 `ThreadsUpgradeScratch` 装机通过 `device-smoke --ui` **7/7 PASS**、`web-clear-session` 实机点击通过、实机 `hilog` 脱敏审计 **PASS**（已清理模拟器的旧脏 Cookie）。
-- **距离「完全成熟可交付 App」的剩余缺口（28%）**：
-  1. **真实已登录账号真机终验**：在 MatePad Edge / Pura X View 端内完成真实账号登录，实测直连为你/关注流、全站搜索、推荐创作者、真实通知及点赞/关注/回复/发帖写接口的线上真实回包；
-  2. **图文/视频发帖上传 + 多草稿箱 + 转发/引用互动**：补齐带图/视频发帖上传、草稿箱列表与看图保存相册；
-  3. **真机体验精修与正式发版**：Hero 共享转场动效打磨、MatePad Edge（多窗/键鼠）与 Pura X View（阔直板主用机）DevEco Profiler 正式基线采样及 Release 交付包。
+- **唯一有效分支与基线**：`threads-protocol-capture`（工作树 `C:\tmp\threads-protocol-capture`，按「完全成熟可交付消费级 HarmonyOS Threads App」口径，当前真实总进度 **76%**）。
+- **本轮实证落地（签名 HAP `2,886,358 B` 实机验收通过，SHA-256 `347E826B...`）**：
+  - ✅ **真实转发 / 引用发帖闭环（Wave 4A + 4D · CodeArts + 星驰）**：[ThreadsNativeClient.ets](app/entry/src/main/ets/model/ThreadsNativeClient.ets) 新增 `mutateNativeRepost` 与 `mutateNativeQuotePost`；[LiveThreadsCard.ets](app/entry/src/main/ets/components/LiveThreadsCard.ets)、[LiveHomeFeed.ets](app/entry/src/main/ets/components/LiveHomeFeed.ets) 与 [Timeline.ets](app/entry/src/main/ets/pages/Timeline.ets) 全链路接通转发乐观切换+失败自动回滚、引用发帖可取消提示条与多段串文接续发布。
+  - ✅ **个人中心与作者页真实「回复」Tab（Wave 4B · 星驰）**：[LibraryHub.ets](app/entry/src/main/ets/components/LibraryHub.ets) 新增「我的串文 / 我的回复」分段切换与独立刷新分页；[OfficialAuthorSheet.ets](app/entry/src/main/ets/components/OfficialAuthorSheet.ets) 新增作者「回复」Tab 与未登录引导，直连 HAR 核实 `fetchNativeProfileReplies`（`29152436651093921`）。
+  - ✅ **多草稿箱（20 条持久化）+ 全屏看图分享/保存（Wave 4C + 4D · Casa-Sol + 星驰）**：新增严格 ArkTS 模型 [DraftBoxStore.ets](app/entry/src/main/ets/model/DraftBoxStore.ets) 与单测 [draft-box-store.test.mjs](tools/draft-box-store.test.mjs) 并接入 Composer（存入/切换/载入/删除，Preferences 持久化）；[OfficialMedia.ets](app/entry/src/main/ets/components/OfficialMedia.ets) 全屏看图底栏新增零新增权限的「复制原图链接」与缓存拉图「分享 / 保存」系统分享面板。
+  - ✅ **全量验证与零凭据门禁**：全仓 Node 回归 **404/404 PASS**（本轮 +10 项全绿）、`release-readiness-check` **8/8 PASS**、`CompileArkTS` 一次 0 Error（签名 HAP `2,886,358 B`）；API 26 模拟器 `ThreadsUpgradeScratch` 装机通过 `device-smoke --ui` **7/7 PASS**、实机 `hilog` 脱敏审计 **PASS**。
+- **距离「完全成熟可交付 App」的剩余缺口（24%）**：
+  1. **真实已登录账号真机终验**：在 MatePad Edge / Pura X View 端内完成真实账号登录，实测直连为你/关注流、全站搜索、推荐创作者、回复 Tab、真实通知以及点赞/转发/引用/关注/回复/发帖写接口的线上回包；
+  2. **图文 / 视频发帖上传 + Hero 共享转场动效**：补齐带图/视频发帖上传协议与卡片到全屏看图的共享元素过渡动效；
+  3. **真机多端精修与正式发版**：MatePad Edge（多窗/键鼠）与 Pura X View（阔直板主用机）DevEco Profiler 官方 Launch/Frame/Memory 基线采样与 Release 交付包。
 - **设备口径**：主用日用目标为 **Pura X View**（阔直板手机，折叠/外屏验收不适用），副屏宽窗/多窗/键鼠目标为 **MatePad Edge**（API 26）。
 
 > 跨平台规范入口见 [`AGENTS.md`](AGENTS.md)。以下为历史迭代归档（保留作证据，不代表最新阶段）。

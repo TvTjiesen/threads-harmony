@@ -56,6 +56,7 @@ export struct LiveHomeFeed {
   @Prop motionStyle: MotionStyle = 'fluid';
   @Prop likedKeys: string[] = [];
   @Prop savedKeys: string[] = [];
+  @Prop repostedKeys: string[] = [];
   @Prop localPostCount: number = 0;
   @Prop actionNotice: string = '';
   @StorageProp(SESSION_LOGGED_IN_KEY) @Watch('onSessionChanged') private sessionLoggedIn: boolean = false;
@@ -63,6 +64,8 @@ export struct LiveHomeFeed {
   onOpenAuthor: (username: string) => void = (_username: string): void => {};
   onToggleLike: (post: PublicPost) => void = (_post: PublicPost): void => {};
   onToggleSave: (post: PublicPost) => void = (_post: PublicPost): void => {};
+  onToggleRepost: (post: PublicPost) => void = (_post: PublicPost): void => {};
+  onQuote: (post: PublicPost) => void = (_post: PublicPost): void => {};
   onShare: (post: PublicPost) => void = (_post: PublicPost): void => {};
   onOpenLogin: () => void = (): void => {};
   onOpenCompose: () => void = (): void => {};
@@ -433,8 +436,11 @@ export struct LiveHomeFeed {
           ListItem() {
             LiveThreadsCard({ post: item, themeAccent: this.themeAccent, motionStyle: this.motionStyle,
               liked: this.likedKeys.includes(item.id), saved: this.savedKeys.includes(item.id),
+              reposted: this.repostedKeys.includes(item.id),
               onOpenPost: this.onOpenPost, onOpenAuthor: this.onOpenAuthor,
-              onToggleLike: this.onToggleLike, onToggleSave: this.onToggleSave, onShare: this.onShare })
+              onToggleLike: this.onToggleLike, onToggleSave: this.onToggleSave, onShare: this.onShare,
+              onToggleRepost: (): void => { this.onToggleRepost(item); },
+              onQuote: (): void => { this.onQuote(item); } })
           }.padding({ left: 16, right: 16 })
         }, (item: PublicPost): string => item.id + ':' + item.permalink)
         if (this.posts.length > 0 && (this.nextCursor || this.statusLabel || this.localPostCount > 0 || this.errorNotice)) {

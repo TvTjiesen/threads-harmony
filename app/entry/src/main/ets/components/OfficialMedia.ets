@@ -1,3 +1,8 @@
+import { pasteboard } from '@kit.BasicServicesKit';
+import { systemShare } from '@kit.ShareKit';
+import { common } from '@kit.AbilityKit';
+import { fileIo, fileUri } from '@kit.CoreFileKit';
+import { http } from '@kit.NetworkKit';
 import { PublicMedia } from '../model/ThreadsReader';
 import { isOfficialMediaUrl, officialMediaSource } from '../model/OfficialThreadsReader';
 
@@ -9,6 +14,8 @@ struct OfficialImageFrame {
   @State private loaded: boolean = false;
   @State private previewOpen: boolean = false;
   @State private previewScale: number = 1;
+  @State private mediaHint: string = '';
+  @State private shareBusy: boolean = false;
   private mounted: boolean = false;
 
   aboutToAppear(): void { this.mounted = true; }
@@ -21,6 +28,66 @@ struct OfficialImageFrame {
 
   private togglePreviewZoom(): void { this.previewScale = this.previewScale > 1 ? 1 : 2.2; }
 
+  private async copyOriginalLink(sharedFallback: boolean = false): Promise<void> {
+    try {
+      if (!isOfficialMediaUrl(this.uri)) { throw new Error('Invalid official image URL'); }
+      await pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.uri));
+      if (this.mounted) { this.mediaHint = sharedFallback ? '系统分享不可用，已复制原图链接' : '已复制原图链接'; }
+    } catch (_error) {
+      if (this.mounted) { this.mediaHint = '无法复制原图链接，请重试'; }
+    }
+  }
+
+  private async shareOriginalImage(): Promise<void> {
+    if (this.shareBusy) { return; }
+    this.shareBusy = true;
+    let request: http.HttpRequest | undefined = undefined;
+    try {
+      request = http.createHttp();
+      if (!isOfficialMediaUrl(this.uri)) { throw new Error('Invalid official image URL'); }
+      const context: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      if (!context) { throw new Error('No ability context'); }
+      const response: http.HttpResponse = await request.request(officialMediaSource(this.uri), {
+        method: http.RequestMethod.GET, expectDataType: http.HttpDataType.ARRAY_BUFFER,
+        connectTimeout: 10000, readTimeout: 20000, usingCache: false
+      });
+      if (response.responseCode !== 200 || !(response.result instanceof ArrayBuffer) ||
+        response.result.byteLength === 0 || response.result.byteLength > 20 * 1024 * 1024) {
+        throw new Error('Image download failed');
+      }
+      const bytes: Uint8Array = new Uint8Array(response.result);
+      let extension: string = '';
+      let utd: string = '';
+      if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+        extension = 'jpg'; utd = 'general.jpeg';
+      } else if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+        extension = 'png'; utd = 'general.png';
+      } else if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+        bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) {
+        extension = 'webp'; utd = 'general.webp';
+      } else { throw new Error('Unsupported image format'); }
+      // Keep the cache file after sharing: receiving apps may read its URI asynchronously.
+      const path: string = `${context.cacheDir}/official-share-${Date.now()}.${extension}`;
+      const file: fileIo.File = await fileIo.open(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY);
+      try {
+        if (await fileIo.write(file.fd, response.result) !== response.result.byteLength) {
+          throw new Error('Incomplete image file');
+        }
+      } finally { await fileIo.close(file); }
+      if (!this.mounted) { return; }
+      const data: systemShare.SharedData = new systemShare.SharedData({
+        utd: utd, uri: fileUri.getUriFromPath(path), title: this.label || '官方公开帖子图片'
+      });
+      await new systemShare.ShareController(data).show(context, { anchor: 'official-media-share' });
+      if (this.mounted) { this.mediaHint = '已打开系统分享，可选择保存图片'; }
+    } catch (_error) {
+      await this.copyOriginalLink(true);
+    } finally {
+      try { request?.destroy(); } catch (_error) { }
+      this.shareBusy = false;
+    }
+  }
+
   @Builder
   FullscreenPreview() {
     Stack() {
@@ -30,7 +97,21 @@ struct OfficialImageFrame {
         .gesture(TapGesture({ count: 2 }).onAction(() => this.togglePreviewZoom()))
       Button('关闭').id('official-preview-close').width(48).height(48).position({ x: '88%', y: 32 })
         .accessibilityText('关闭全屏图片预览').onClick(() => { this.previewOpen = false; this.previewScale = 1; })
-      Text('1 / 1').id('official-preview-page').position({ x: '50%', y: '92%' }).fontSize('14fp').fontColor(Color.White)
+      Column({ space: 8 }) {
+        Text('1 / 1').id('official-preview-page').fontSize('14fp').fontColor(Color.White)
+        Row({ space: 12 }) {
+          Button('复制原图链接').id('official-media-copy').constraintSize({ minHeight: 48 })
+            .accessibilityText('复制官方原图链接').onClick(() => { this.copyOriginalLink(); })
+          Button(this.shareBusy ? '准备图片…' : '分享 / 保存').id('official-media-share')
+            .constraintSize({ minHeight: 48 }).enabled(!this.shareBusy)
+            .accessibilityText('通过系统分享或保存原图').onClick(() => { this.shareOriginalImage(); })
+        }.justifyContent(FlexAlign.Center).width('100%')
+        if (this.mediaHint) {
+          Text(this.mediaHint).id('official-media-hint').fontSize('14fp').fontColor(Color.White)
+            .accessibilityText(this.mediaHint)
+        }
+      }.width('100%').padding({ left: 12, right: 12, top: 8, bottom: 24 })
+        .backgroundColor('#CC000000').align(Alignment.Bottom)
     }.width('100%').height('100%').backgroundColor(Color.Black)
   }
 

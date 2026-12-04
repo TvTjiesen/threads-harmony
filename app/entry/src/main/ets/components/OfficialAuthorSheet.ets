@@ -3,7 +3,7 @@ import { MotionStyle, ThemeAccent, accentColorResource, onAccentColorResource } 
 import { PublicPost, PublicPostPage } from '../model/ThreadsReader';
 import { OfficialAccountProfilePage, OfficialProfilePage, isOfficialMediaUrl, requestOfficialProfile } from '../model/OfficialThreadsReader';
 import { fetchNativeAuthorPosts, fetchNativeAuthorProfile, mutateNativeFollow, NativeProfileSummary,
-  NativeWriteResult } from '../model/ThreadsNativeClient';
+  NativeWriteResult, fetchNativeProfileReplies } from '../model/ThreadsNativeClient';
 import { SESSION_LOGGED_IN_KEY } from '../model/ThreadsSessionManager';
 import { requestDirectThreadsPostsAll } from '../model/ThreadsFederation';
 import { LiveThreadsCard, avatarAccentForHandle, isVerifiedThreadsHandle } from './LiveThreadsCard';
@@ -11,7 +11,7 @@ import { LiveThreadsCard, avatarAccentForHandle, isVerifiedThreadsHandle } from 
 @Component
 export struct OfficialAuthorSheet {
   @Prop @Watch('usernameChanged') username: string = 'threads';
-  @Prop userId: string = '';
+  @Prop @Watch('usernameChanged') userId: string = '';
   @Prop themeAccent: ThemeAccent = 'ink';
   @Prop motionStyle: MotionStyle = 'fluid';
   @Prop likedKeys: string[] = [];
@@ -22,7 +22,7 @@ export struct OfficialAuthorSheet {
   onToggleSave: (post: PublicPost) => void = (_post: PublicPost): void => {};
   onShare: (post: PublicPost) => void = (_post: PublicPost): void => {};
   onOpenLogin: () => void = (): void => {};
-  @StorageProp(SESSION_LOGGED_IN_KEY) private sessionLoggedIn: boolean = false;
+  @StorageProp(SESSION_LOGGED_IN_KEY) @Watch('sessionChanged') private sessionLoggedIn: boolean = false;
   @State private posts: PublicPost[] = [];
   @State private cursor: string = '';
   @State private sourceMode: 'native' | 'official' | 'federated' = 'official';
@@ -42,6 +42,7 @@ export struct OfficialAuthorSheet {
   @State private followBusy: boolean = false;
   @State private followNotice: string = '';
   @State private originalsOnly: boolean = false;
+  @State private repliesSelected: boolean = false;
   private requestVersion: number = 0;
   private mounted: boolean = false;
 
@@ -56,8 +57,19 @@ export struct OfficialAuthorSheet {
   }
 
   private usernameChanged(): void {
-    this.originalsOnly = false;
+    this.resolvedUserId = this.userId.trim();
     if (this.mounted) { this.loadProfile(false, false); }
+  }
+
+  private sessionChanged(): void {
+    if (this.mounted) { this.loadProfile(false, false); }
+  }
+
+  private selectAuthorTab(showReplies: boolean, showOriginals: boolean): void {
+    const changed: boolean = this.repliesSelected !== showReplies;
+    this.repliesSelected = showReplies;
+    this.originalsOnly = showOriginals;
+    if (changed && this.mounted) { this.loadProfile(false, false); }
   }
 
   private async toggleFollowAuthor(): Promise<void> {
@@ -90,18 +102,22 @@ export struct OfficialAuthorSheet {
   }
 
   private async loadProfile(append: boolean, fromPull: boolean): Promise<void> {
+    if (!this.mounted) { return; }
     if (append && (!this.cursor || (this.sourceMode !== 'federated' && this.sourceMode !== 'native'))) { return; }
     if ((this.loading || this.loadingMore) && append) { return; }
+    const targetId: string = (this.resolvedUserId || this.userId).trim();
+    const requestedCursor: string = append ? this.cursor : '';
     const current: number = ++this.requestVersion;
     this.loading = !append;
     this.loadingMore = append;
-    if (fromPull) { this.refreshing = true; }
+    this.refreshing = fromPull;
     if (!append) {
       this.errorNotice = '';
       this.needsLogin = false;
       this.cursor = '';
       this.posts = [];
-      this.resolvedUserId = this.userId;
+      this.resolvedUserId = targetId;
+      this.statusLabel = this.repliesSelected ? 'Threads 账号直连回复' : '';
       this.authorName = '';
       this.authorBio = '';
       this.authorVerified = false;
@@ -111,24 +127,42 @@ export struct OfficialAuthorSheet {
       this.followNotice = '';
     }
     try {
-      if (append && this.sourceMode === 'native' && this.resolvedUserId) {
-        const nextNative: OfficialAccountProfilePage = await fetchNativeAuthorPosts(this.resolvedUserId, this.cursor);
+      if (this.repliesSelected && !this.sessionLoggedIn) {
+        this.needsLogin = true;
+        this.errorNotice = '登录 Threads 后即可查看该作者的真实回复。';
+        this.posts = [];
+        this.cursor = '';
+        return;
+      }
+      if (this.repliesSelected && !targetId) {
+        this.errorNotice = '暂未获取该作者的官方编号，请从实时串文打开作者主页后重试。';
+        return;
+      }
+      if (append && this.sourceMode === 'native' && targetId) {
+        const nextNative: OfficialAccountProfilePage = this.repliesSelected ?
+          await fetchNativeProfileReplies(targetId, requestedCursor) : await fetchNativeAuthorPosts(targetId, requestedCursor);
         if (current !== this.requestVersion) { return; }
-        if (!nextNative.error) {
-          this.mergePosts(nextNative.posts, nextNative.nextCursor, true, 'Threads 账号直连主页');
+        if (!nextNative.error && nextNative.pagination !== 'login_required') {
+          this.mergePosts(nextNative.posts, nextNative.nextCursor !== requestedCursor ? nextNative.nextCursor : '', true,
+            this.repliesSelected ? 'Threads 账号直连回复' : 'Threads 账号直连主页');
         } else {
-          this.errorNotice = nextNative.error;
+          this.needsLogin = nextNative.pagination === 'login_required';
+          this.errorNotice = nextNative.error || 'Threads 会话已过期，请重新登录后刷新。';
+          if (this.repliesSelected && this.needsLogin) {
+            this.posts = [];
+            this.cursor = '';
+          }
         }
       } else if (append) {
         const page: PublicPostPage = await requestDirectThreadsPostsAll(this.username, this.cursor);
         if (current !== this.requestVersion) { return; }
         this.mergePage(page, true);
       } else {
-        if (this.sessionLoggedIn && this.userId) {
-          const summary: NativeProfileSummary = await fetchNativeAuthorProfile(this.userId);
+        if (this.sessionLoggedIn && targetId) {
+          const summary: NativeProfileSummary = await fetchNativeAuthorProfile(targetId);
           if (current !== this.requestVersion) { return; }
           if (!summary.error) {
-            this.resolvedUserId = summary.userId || this.userId;
+            this.resolvedUserId = summary.userId || targetId;
             this.authorName = summary.fullName;
             this.authorBio = summary.bio;
             this.authorVerified = summary.isVerified;
@@ -136,11 +170,19 @@ export struct OfficialAuthorSheet {
             this.followerCount = summary.followerCount;
             this.isFollowing = summary.isFollowing;
           }
-          const nativePosts: OfficialAccountProfilePage = await fetchNativeAuthorPosts(this.userId, '');
+          const nativeTargetId: string = this.resolvedUserId || targetId;
+          const nativePosts: OfficialAccountProfilePage = this.repliesSelected ?
+            await fetchNativeProfileReplies(nativeTargetId, '') : await fetchNativeAuthorPosts(nativeTargetId, '');
           if (current !== this.requestVersion) { return; }
           if (!nativePosts.error && nativePosts.pagination !== 'login_required') {
             this.sourceMode = 'native';
-            this.mergePosts(nativePosts.posts, nativePosts.nextCursor, false, 'Threads 账号直连主页');
+            this.mergePosts(nativePosts.posts, nativePosts.nextCursor, false,
+              this.repliesSelected ? 'Threads 账号直连回复' : 'Threads 账号直连主页');
+            return;
+          }
+          if (this.repliesSelected) {
+            this.needsLogin = nativePosts.pagination === 'login_required';
+            this.errorNotice = nativePosts.error || 'Threads 会话已过期，请重新登录后刷新回复。';
             return;
           }
         }
@@ -164,7 +206,9 @@ export struct OfficialAuthorSheet {
         }
       }
     } catch (_error) {
-      if (current === this.requestVersion) { this.errorNotice = '暂时无法读取作者主页。'; }
+      if (current === this.requestVersion) {
+        this.errorNotice = this.repliesSelected ? '暂时无法读取作者回复，请稍后刷新。' : '暂时无法读取作者主页。';
+      }
     } finally {
       if (current === this.requestVersion) {
         this.loading = false;
@@ -285,24 +329,33 @@ export struct OfficialAuthorSheet {
     Row({ space: 8 }) {
       Button('全部串文', { type: ButtonType.Capsule }).id('official-author-filter-all')
         .layoutWeight(1).constraintSize({ minHeight: 48 }).padding({ left: 12, right: 12, top: 8, bottom: 8 })
-        .fontSize('14fp').fontWeight(this.originalsOnly ? FontWeight.Medium : FontWeight.Bold)
+        .fontSize('14fp').fontWeight(this.repliesSelected || this.originalsOnly ? FontWeight.Medium : FontWeight.Bold)
         .labelStyle({ maxLines: 2 }).buttonStyle(ButtonStyleMode.TEXTUAL)
-        .backgroundColor(this.originalsOnly ? $r('app.color.timeline_surface_muted') : accentColorResource(this.themeAccent))
-        .fontColor(this.originalsOnly ? $r('app.color.timeline_text_primary') : onAccentColorResource(this.themeAccent))
-        .accessibilitySelected(!this.originalsOnly).onClick((): void => { this.originalsOnly = false; })
+        .backgroundColor(this.repliesSelected || this.originalsOnly ? $r('app.color.timeline_surface_muted') : accentColorResource(this.themeAccent))
+        .fontColor(this.repliesSelected || this.originalsOnly ? $r('app.color.timeline_text_primary') : onAccentColorResource(this.themeAccent))
+        .accessibilitySelected(!this.repliesSelected && !this.originalsOnly)
+        .onClick((): void => { this.selectAuthorTab(false, false); })
       Button('仅看原创', { type: ButtonType.Capsule }).id('official-author-filter-originals')
         .layoutWeight(1).constraintSize({ minHeight: 48 }).padding({ left: 12, right: 12, top: 8, bottom: 8 })
-        .fontSize('14fp').fontWeight(this.originalsOnly ? FontWeight.Bold : FontWeight.Medium)
+        .fontSize('14fp').fontWeight(!this.repliesSelected && this.originalsOnly ? FontWeight.Bold : FontWeight.Medium)
         .labelStyle({ maxLines: 2 }).buttonStyle(ButtonStyleMode.TEXTUAL)
-        .backgroundColor(this.originalsOnly ? accentColorResource(this.themeAccent) : $r('app.color.timeline_surface_muted'))
-        .fontColor(this.originalsOnly ? onAccentColorResource(this.themeAccent) : $r('app.color.timeline_text_primary'))
-        .accessibilitySelected(this.originalsOnly).onClick((): void => { this.originalsOnly = true; })
+        .backgroundColor(!this.repliesSelected && this.originalsOnly ? accentColorResource(this.themeAccent) : $r('app.color.timeline_surface_muted'))
+        .fontColor(!this.repliesSelected && this.originalsOnly ? onAccentColorResource(this.themeAccent) : $r('app.color.timeline_text_primary'))
+        .accessibilitySelected(!this.repliesSelected && this.originalsOnly)
+        .onClick((): void => { this.selectAuthorTab(false, true); })
+      Button('回复', { type: ButtonType.Capsule }).id('official-author-tab-replies')
+        .layoutWeight(1).constraintSize({ minHeight: 48 }).padding({ left: 12, right: 12, top: 8, bottom: 8 })
+        .fontSize('14fp').fontWeight(this.repliesSelected ? FontWeight.Bold : FontWeight.Medium)
+        .labelStyle({ maxLines: 2 }).buttonStyle(ButtonStyleMode.TEXTUAL)
+        .backgroundColor(this.repliesSelected ? accentColorResource(this.themeAccent) : $r('app.color.timeline_surface_muted'))
+        .fontColor(this.repliesSelected ? onAccentColorResource(this.themeAccent) : $r('app.color.timeline_text_primary'))
+        .accessibilitySelected(this.repliesSelected).onClick((): void => { this.selectAuthorTab(true, false); })
     }.id('official-author-filters').width('100%').alignItems(VerticalAlign.Top).padding({ bottom: 8 })
   }
 
   @Builder
   OriginalPostsNotice() {
-    if (this.originalsOnly && this.posts.length > 0 && !this.hasOriginalPosts() && !this.loading) {
+    if (!this.repliesSelected && this.originalsOnly && this.posts.length > 0 && !this.hasOriginalPosts() && !this.loading) {
       ListItem() {
         Text(this.cursor ? '已加载的串文均为转发，可继续加载更多或切换到全部串文。' : '暂时没有可显示的原创串文。')
           .id('official-author-filter-empty').width('100%').fontSize('14fp').wordBreak(WordBreak.BREAK_WORD)
@@ -368,14 +421,14 @@ export struct OfficialAuthorSheet {
             }
           } else if (this.posts.length === 0 && !this.loading) {
             ListItem() {
-              Text('暂时没有可显示的帖子。').id('official-author-empty')
+              Text(this.repliesSelected ? '暂时没有可显示的回复。' : '暂时没有可显示的帖子。').id('official-author-empty')
                 .width('100%').fontSize('14fp').fontColor($r('app.color.timeline_text_secondary'))
                 .padding({ top: 12, bottom: 20 })
             }
           }
           this.OriginalPostsNotice()
           ForEach(this.posts, (item: PublicPost): void => {
-            if (!this.originalsOnly || (item.repostedBy ?? '').trim().length === 0) {
+            if (this.repliesSelected || !this.originalsOnly || (item.repostedBy ?? '').trim().length === 0) {
               ListItem() {
                 LiveThreadsCard({ post: item, themeAccent: this.themeAccent, motionStyle: this.motionStyle,
                   liked: this.likedKeys.includes(item.id), saved: this.savedKeys.includes(item.id),

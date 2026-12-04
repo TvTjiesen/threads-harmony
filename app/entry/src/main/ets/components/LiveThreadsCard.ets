@@ -49,11 +49,14 @@ export struct LiveThreadsCard {
   @Prop showThreadRail: boolean = false;
   @Prop inDetail: boolean = false;
   @Prop likeTrigger: number = -1;
+  @Prop reposted: boolean = false;
   onOpenPost: (post: PublicPost) => void = (_post: PublicPost): void => {};
   onOpenAuthor: (username: string) => void = (_username: string): void => {};
   onToggleLike: (post: PublicPost) => void = (_post: PublicPost): void => {};
   onToggleSave: (post: PublicPost) => void = (_post: PublicPost): void => {};
   onShare: (post: PublicPost) => void = (_post: PublicPost): void => {};
+  onToggleRepost: () => void = (): void => {};
+  onQuote: () => void = (): void => {};
 
   private effectiveLikeCount(): number {
     const base: number = this.post.likeCount ?? 0;
@@ -117,6 +120,28 @@ export struct LiveThreadsCard {
   }
 
   @Builder
+  RepostAction() {
+    Button() {
+      SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize('19vp')
+        .fontColor([this.reposted ? accentColorResource(this.themeAccent) : $r('app.color.timeline_text_secondary')])
+    }.id('live-card-repost-' + this.post.id).constraintSize({ minWidth: 44, minHeight: 44 })
+      .buttonStyle(ButtonStyleMode.TEXTUAL).padding({ left: 4, right: 4 })
+      .accessibilityText(this.reposted ? '取消转发' : '转发')
+      .accessibilitySelected(this.reposted)
+      .animation({ duration: motionPresetOf(this.motionStyle).durationMs, curve: Curve.EaseOut })
+      .onClick((): void => { this.onToggleRepost(); })
+  }
+
+  @Builder
+  QuoteAction() {
+    Button('引用').id('live-card-quote-' + this.post.id)
+      .buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minWidth: 44, minHeight: 44 })
+      .fontSize('12fp').fontColor($r('app.color.timeline_text_secondary'))
+      .accessibilityText('引用这条串文')
+      .onClick((): void => { this.onQuote(); })
+  }
+
+  @Builder
   Actions() {
     Row({ space: 4 }) {
       this.LikeAction()
@@ -134,6 +159,8 @@ export struct LiveThreadsCard {
           .buttonStyle(ButtonStyleMode.TEXTUAL).padding({ left: 4, right: 8 }).accessibilityText('查看帖子与回复')
           .onClick((): void => { this.onOpenPost(this.post); })
       }
+      this.RepostAction()
+      this.QuoteAction()
       Button() {
         SymbolGlyph(this.saved ? $r('sys.symbol.bookmark_fill') : $r('sys.symbol.bookmark'))
           .fontSize('19vp').fontColor([this.saved ? accentColorResource(this.themeAccent) : $r('app.color.timeline_text_secondary')])
@@ -153,7 +180,7 @@ export struct LiveThreadsCard {
   build() {
     Column({ space: 8 }) {
       if (this.post.repostedBy) {
-        Text('↻ @' + this.post.repostedBy + ' 转发了').id('live-card-repost-' + this.post.id)
+        Text('↻ @' + this.post.repostedBy + ' 转发了').id('live-card-repost-note-' + this.post.id)
           .padding({ left: 52 }).width('100%').fontSize('13fp')
           .fontColor($r('app.color.timeline_text_secondary'))
       }

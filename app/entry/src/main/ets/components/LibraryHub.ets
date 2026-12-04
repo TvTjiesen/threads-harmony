@@ -5,7 +5,7 @@ import {
 import { accentColorResource, MotionStyle, motionPresetOf, onAccentColorResource, ThemeAccent } from '../model/AppearanceConfig';
 import { PublicPost } from '../model/ThreadsReader';
 import { OfficialAccountProfilePage } from '../model/OfficialThreadsReader';
-import { fetchNativeAuthorPosts } from '../model/ThreadsNativeClient';
+import { fetchNativeAuthorPosts, fetchNativeProfileReplies } from '../model/ThreadsNativeClient';
 import { formatThreadsRelativeTime } from './LiveThreadsCard';
 
 const PROFILE_MAX_WIDTH = 640;
@@ -50,7 +50,14 @@ export struct LibraryHub {
   @State private officialLoading: boolean = false;
   @State private officialLoadingMore: boolean = false;
   @State private officialNotice: string = '';
+  @State private liveRepliesSelected: boolean = false;
+  @State private officialReplies: PublicPost[] = [];
+  @State private officialRepliesCursor: string = '';
+  @State private officialRepliesLoading: boolean = false;
+  @State private officialRepliesLoadingMore: boolean = false;
+  @State private officialRepliesNotice: string = '';
   private officialRequestVersion: number = 0;
+  private officialRepliesRequestVersion: number = 0;
   private mounted: boolean = false;
 
   aboutToAppear(): void {
@@ -61,6 +68,7 @@ export struct LibraryHub {
   aboutToDisappear(): void {
     this.mounted = false;
     this.officialRequestVersion += 1;
+    this.officialRepliesRequestVersion += 1;
   }
 
   private sessionChanged(): void {
@@ -71,6 +79,13 @@ export struct LibraryHub {
     this.officialLoading = false;
     this.officialLoadingMore = false;
     this.officialNotice = '';
+    this.liveRepliesSelected = false;
+    this.officialRepliesRequestVersion += 1;
+    this.officialReplies = [];
+    this.officialRepliesCursor = '';
+    this.officialRepliesLoading = false;
+    this.officialRepliesLoadingMore = false;
+    this.officialRepliesNotice = '';
     if (this.sessionLoggedIn && this.sessionUserId.trim().length > 0) {
       this.loadOfficialPosts(false);
     }
@@ -110,6 +125,54 @@ export struct LibraryHub {
       if (this.mounted && current === this.officialRequestVersion) {
         this.officialLoading = false;
         this.officialLoadingMore = false;
+      }
+    }
+  }
+
+  private selectLiveTab(showReplies: boolean): void {
+    if (this.liveRepliesSelected === showReplies) { return; }
+    this.liveRepliesSelected = showReplies;
+    this.officialRepliesRequestVersion += 1;
+    this.officialRepliesLoading = false;
+    this.officialRepliesLoadingMore = false;
+    if (showReplies) { this.loadOfficialReplies(false); }
+  }
+
+  private async loadOfficialReplies(append: boolean): Promise<void> {
+    const userId: string = this.sessionUserId.trim();
+    if (!this.mounted || !this.sessionLoggedIn || !this.liveRepliesSelected || !userId ||
+      this.officialRepliesLoading || this.officialRepliesLoadingMore) { return; }
+    if (append && !this.officialRepliesCursor) { return; }
+    const current: number = ++this.officialRepliesRequestVersion;
+    const cursor: string = append ? this.officialRepliesCursor : '';
+    this.officialRepliesLoading = !append;
+    this.officialRepliesLoadingMore = append;
+    this.officialRepliesNotice = '';
+    try {
+      const page: OfficialAccountProfilePage = await fetchNativeProfileReplies(userId, cursor);
+      if (!this.mounted || current !== this.officialRepliesRequestVersion || !this.sessionLoggedIn ||
+        userId !== this.sessionUserId.trim()) { return; }
+      if (page.error || page.pagination === 'login_required') {
+        this.officialRepliesNotice = page.error || 'Threads 会话已过期，请重新连接账号后刷新回复。';
+        return;
+      }
+      const combined: PublicPost[] = append ? this.officialReplies.slice() : [];
+      const seen: Set<string> = new Set<string>(combined.map((post: PublicPost): string => post.permalink || post.id));
+      for (const post of page.posts) {
+        const key: string = post.permalink || post.id;
+        if (!seen.has(key)) { seen.add(key); combined.push(post); }
+      }
+      this.officialReplies = combined;
+      this.officialRepliesCursor = page.pagination === 'has_more' && page.nextCursor !== cursor ? page.nextCursor : '';
+    } catch (_error) {
+      if (this.mounted && current === this.officialRepliesRequestVersion && this.sessionLoggedIn &&
+        userId === this.sessionUserId.trim()) {
+        this.officialRepliesNotice = '暂时无法读取 Threads 回复，请稍后刷新。';
+      }
+    } finally {
+      if (this.mounted && current === this.officialRepliesRequestVersion) {
+        this.officialRepliesLoading = false;
+        this.officialRepliesLoadingMore = false;
       }
     }
   }
@@ -247,6 +310,80 @@ export struct LibraryHub {
   }
 
   @Builder
+  LiveContentTabs() {
+    if (this.sessionLoggedIn && this.sessionUserId.trim().length > 0) {
+      Row({ space: 8 }) {
+        Button('我的串文', { type: ButtonType.Capsule }).id('library-live-tab-threads')
+          .layoutWeight(1).constraintSize({ minHeight: 48 }).padding({ left: 12, right: 12, top: 8, bottom: 8 })
+          .fontSize('14fp').fontWeight(this.liveRepliesSelected ? FontWeight.Medium : FontWeight.Bold)
+          .labelStyle({ maxLines: 2 }).buttonStyle(ButtonStyleMode.TEXTUAL)
+          .backgroundColor(this.liveRepliesSelected ? $r('app.color.timeline_surface_muted') : accentColorResource(this.themeAccent))
+          .fontColor(this.liveRepliesSelected ? $r('app.color.timeline_text_primary') : onAccentColorResource(this.themeAccent))
+          .accessibilitySelected(!this.liveRepliesSelected).onClick((): void => { this.selectLiveTab(false); })
+        Button('我的回复', { type: ButtonType.Capsule }).id('library-live-tab-replies')
+          .layoutWeight(1).constraintSize({ minHeight: 48 }).padding({ left: 12, right: 12, top: 8, bottom: 8 })
+          .fontSize('14fp').fontWeight(this.liveRepliesSelected ? FontWeight.Bold : FontWeight.Medium)
+          .labelStyle({ maxLines: 2 }).buttonStyle(ButtonStyleMode.TEXTUAL)
+          .backgroundColor(this.liveRepliesSelected ? accentColorResource(this.themeAccent) : $r('app.color.timeline_surface_muted'))
+          .fontColor(this.liveRepliesSelected ? onAccentColorResource(this.themeAccent) : $r('app.color.timeline_text_primary'))
+          .accessibilitySelected(this.liveRepliesSelected).onClick((): void => { this.selectLiveTab(true); })
+      }.width('100%').alignItems(VerticalAlign.Top)
+    }
+  }
+
+  @Builder
+  OfficialReplies() {
+    if (this.sessionLoggedIn && this.sessionUserId.trim().length > 0) {
+      Column({ space: 10 }) {
+        Row({ space: 8 }) {
+          Text('我的 Threads 实时回复').layoutWeight(1).fontSize('20fp').fontWeight(FontWeight.Bold)
+            .wordBreak(WordBreak.BREAK_WORD).fontColor($r('app.color.timeline_text_primary'))
+          Button(this.officialRepliesLoading ? '刷新中…' : '刷新', { type: ButtonType.Capsule })
+            .id('library-official-replies-refresh').buttonStyle(ButtonStyleMode.TEXTUAL)
+            .constraintSize({ minWidth: 48, minHeight: 48 }).fontSize('14fp')
+            .fontColor(accentColorResource(this.themeAccent)).accessibilityText('刷新我的 Threads 回复')
+            .enabled(!this.officialRepliesLoading && !this.officialRepliesLoadingMore)
+            .onClick((): void => { this.loadOfficialReplies(false); })
+        }.width('100%').alignItems(VerticalAlign.Top)
+        if (this.officialRepliesLoading || this.officialRepliesNotice.length > 0 || this.officialReplies.length === 0) {
+          Text(this.officialRepliesLoading ? '正在读取 Threads 回复…' : this.officialRepliesNotice || '暂时没有可显示的 Threads 回复。')
+            .id('library-official-replies-status').width('100%').fontSize('14fp').wordBreak(WordBreak.BREAK_WORD)
+            .fontColor($r('app.color.timeline_text_secondary')).accessibilityLevel('yes')
+        }
+        ForEach(this.officialReplies, (post: PublicPost): void => {
+          Button({ type: ButtonType.Normal }) {
+            Column({ space: 10 }) {
+              Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } }) {
+                Text('@' + post.username).fontSize('14fp').fontWeight(FontWeight.Medium)
+                  .wordBreak(WordBreak.BREAK_WORD).fontColor($r('app.color.timeline_text_primary'))
+                Text(formatThreadsRelativeTime(post.timestamp)).fontSize('13fp')
+                  .fontColor($r('app.color.timeline_text_secondary'))
+              }.width('100%')
+              Text(post.text || (post.mediaType === 'TEXT_POST' ? '查看这条回复' : '查看媒体回复'))
+                .id('library-official-reply-body-' + post.id).width('100%').fontSize('16fp')
+                .wordBreak(WordBreak.BREAK_WORD).fontColor($r('app.color.timeline_text_body'))
+              Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(16), cross: LengthMetrics.vp(4) } }) {
+                Text(`${post.likeCount ?? 0} 点赞`).fontSize('13fp').fontColor($r('app.color.timeline_text_secondary'))
+                Text(`${post.replyCount ?? 0} 回复`).fontSize('13fp').fontColor($r('app.color.timeline_text_secondary'))
+              }.width('100%')
+            }.width('100%').alignItems(HorizontalAlign.Start).padding(14)
+          }.id('library-official-reply-' + post.id).width('100%').padding(0).borderRadius(14)
+            .buttonStyle(ButtonStyleMode.TEXTUAL).backgroundColor($r('app.color.timeline_surface'))
+            .accessibilityText('查看 @' + post.username + ' 的 Threads 回复')
+            .onClick((): void => { this.onOpenOfficialPost(post); })
+        }, (post: PublicPost): string => post.id + ':' + post.permalink)
+        if (this.officialRepliesCursor) {
+          Button(this.officialRepliesLoadingMore ? '加载中…' : '加载更多回复').id('library-official-replies-more')
+            .buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minHeight: 48 }).fontSize('14fp')
+            .fontColor(accentColorResource(this.themeAccent))
+            .enabled(!this.officialRepliesLoading && !this.officialRepliesLoadingMore)
+            .onClick((): void => { this.loadOfficialReplies(true); })
+        }
+      }.id('library-official-replies').width('100%').alignItems(HorizontalAlign.Start)
+    }
+  }
+
+  @Builder
   OfficialThreads() {
     if (this.sessionLoggedIn && this.sessionUserId.trim().length > 0) {
       Column({ space: 10 }) {
@@ -359,7 +496,12 @@ export struct LibraryHub {
           this.ModeButton(3, '回复')
         }.width('100%')
         if (this.mode === 0) {
-          this.OfficialThreads()
+          this.LiveContentTabs()
+          if (this.liveRepliesSelected) {
+            this.OfficialReplies()
+          } else {
+            this.OfficialThreads()
+          }
           TabSegmentButtonV2({ items: this.mediaFilters, itemMaxFontScale: 2, selectedIndex: this.mediaMode,
             itemMinHeight: LengthMetrics.vp(48), $selectedIndex: (value: number) => this.onMediaMode(value) })
             .id('library-media-filter').width('100%').constraintSize({ maxWidth: this.fontScale >= 1.4 ? PROFILE_MAX_WIDTH : 388 })

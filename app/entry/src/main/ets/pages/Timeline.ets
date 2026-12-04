@@ -7,6 +7,7 @@ import { canPublishThread, decodeLibrary, decodePostDraft, emptyLibrary, encodeL
   LibraryReply, LIBRARY_POST_LIMIT, LIBRARY_REPLY_LIMIT, LOCAL_POST_BODY_LIMIT, LOCAL_REPLY_BODY_LIMIT,
   LocalLibrary, matchesPost, MAX_POST_PHOTOS, MAX_THREAD_PARTS, PostDraft, PostVideoAttachment, ThreadPart,
   updateLibrary } from '../model/LocalLibrary';
+import { SavedDraftItem, decodeDraftBox, encodeDraftBox, upsertDraftItem, removeDraftItem } from '../model/DraftBoxStore';
 import { ThreadPartPicker } from '../components/ThreadPartPicker';
 import { discardPostPhoto, pickPostPhotos, postPhotoUri } from '../model/PostPhotoStore';
 import { PhotoViewer, PostGallery, PostPhoto } from '../components/PostPhoto';
@@ -31,8 +32,8 @@ import { OfficialAuthorSheet } from '../components/OfficialAuthorSheet';
 import { PublicPost } from '../model/ThreadsReader';
 import { clearThreadsSession, SESSION_FOLLOWER_COUNT_KEY, SESSION_LOGGED_IN_KEY, SESSION_USERNAME_KEY,
   syncThreadsSessionFromWebView } from '../model/ThreadsSessionManager';
-import { ensureNativeSessionProfile, mutateNativeLike, mutateNativePublishThread,
-  NativeWriteResult } from '../model/ThreadsNativeClient';
+import { ensureNativeSessionProfile, mutateNativeLike, mutateNativeRepost, mutateNativeQuotePost,
+  mutateNativePublishTextPost, mutateNativePublishThread, NativeWriteResult } from '../model/ThreadsNativeClient';
 import { accentColorResource, MotionStyle, motionPresetOf, normalizeMotionStyle, normalizeThemeAccent,
   normalizeThemeMode, onAccentColorResource, ThemeAccent, ThemeMode, THEME_MODE_KEY, THEME_ACCENT_KEY,
   MOTION_STYLE_KEY } from '../model/AppearanceConfig';
@@ -211,6 +212,8 @@ struct Timeline {
   @State private appearanceSheetOpen: boolean = false;
   @State private liveLikedKeys: string[] = [];
   @State private liveSavedKeys: string[] = [];
+  @State private liveRepostedKeys: string[] = [];
+  @State private quotedTargetPost: PublicPost | undefined = undefined;
   @State private activeOfficialPost: PublicPost | undefined = undefined;
   @State private activeOfficialAuthor: string = 'threads';
   @State private activeOfficialAuthorId: string = '';
@@ -232,6 +235,12 @@ struct Timeline {
   @State private previewBody: string = '';
   @State private draftParts: ThreadPart[] = [{ body: '' }];
   @State private activeDraftPart: number = 0;
+  @State private draftBoxItems: SavedDraftItem[] = [];
+  @State private activeDraftId: string = '';
+  @State private draftBoxVisible: boolean = false;
+  @State private draftBoxReady: boolean = false;
+  @State private draftBoxBusy: boolean = false;
+  @State private draftBoxMessage: string = '';
   @State private savedContinuation: ThreadPart[] = [];
   @State private previewContinuation: ThreadPart[] = [];
   @State private composerInputVersion: number = 0;
@@ -244,6 +253,7 @@ struct Timeline {
   private library: LocalLibrary = emptyLibrary();
   private postSequence: number = 0;
   private postDraftLoadId: number = 0;
+  private readonly liveRepostPendingKeys: Set<string> = new Set<string>();
   private replySequence: number = 0;
   private readonly detailPaths: NavPathStack = new NavPathStack();
   private readonly timelineScroller: Scroller = new Scroller();
@@ -261,6 +271,7 @@ struct Timeline {
     this.loadLibrary();
     this.loadIdentity();
     this.refreshThreadsSession();
+    this.loadDraftBox();
   }
 
   onPageShow(): void {
@@ -979,6 +990,41 @@ struct Timeline {
     }
   }
 
+  private async toggleLiveRepost(post: PublicPost): Promise<void> {
+    if (!post.id || this.liveRepostPendingKeys.has(post.id)) { return; }
+    const wasReposted: boolean = this.liveRepostedKeys.includes(post.id);
+    this.liveRepostedKeys = wasReposted ?
+      this.liveRepostedKeys.filter((id: string): boolean => id !== post.id) : [...this.liveRepostedKeys, post.id];
+    this.liveActionNotice = '';
+    if (!this.sessionLoggedIn) {
+      this.liveActionNotice = '当前仅更改本机转发标记；同步转发请先登录 Threads。';
+      return;
+    }
+    this.liveRepostPendingKeys.add(post.id);
+    const rollback: () => void = (): void => {
+      this.liveRepostedKeys = this.liveRepostedKeys.filter((id: string): boolean => id !== post.id);
+      if (wasReposted) { this.liveRepostedKeys = [...this.liveRepostedKeys, post.id]; }
+    };
+    try {
+      const res: NativeWriteResult = await mutateNativeRepost(post.id, !wasReposted);
+      if (!res.ok) {
+        rollback();
+        this.liveActionNotice = res.error || '转发未能同步到 Threads，已自动回滚。';
+      }
+    } catch (_error) {
+      rollback();
+      this.liveActionNotice = '转发未能同步到 Threads，已自动回滚。';
+    } finally {
+      this.liveRepostPendingKeys.delete(post.id);
+    }
+  }
+
+  private openQuoteComposer(post: PublicPost): void {
+    if (this.detailPaths.size() > 0) { return; }
+    this.quotedTargetPost = post;
+    this.openComposer();
+  }
+
   private async publishPreviewToThreads(): Promise<void> {
     if (this.publishingToThreads) { return; }
     if (!this.sessionLoggedIn) {
@@ -992,8 +1038,22 @@ struct Timeline {
     this.publishingToThreads = true;
     this.publishThreadsMessage = '';
     try {
-      const res: NativeWriteResult = await mutateNativePublishThread(parts);
+      const quotedTargetPost: PublicPost | undefined = this.quotedTargetPost;
+      let res: NativeWriteResult;
+      if (quotedTargetPost !== undefined) {
+        res = await mutateNativeQuotePost(parts[0], quotedTargetPost.id);
+        for (let index: number = 1; res.ok && index < parts.length; index += 1) {
+          if (!res.id) {
+            this.publishThreadsMessage = '引用首段已发布，但未返回帖子编号，后续段落仍保留在草稿中。';
+            return;
+          }
+          res = await mutateNativePublishTextPost(parts[index], res.id);
+        }
+      } else {
+        res = await mutateNativePublishThread(parts);
+      }
       if (res.ok) {
+        this.quotedTargetPost = undefined;
         this.publishThreadsMessage = '';
         this.liveActionNotice = '串文已发布到你的 Threads 账号。';
         this.selectedTab = ShellTab.Home;
@@ -1316,6 +1376,114 @@ struct Timeline {
     }
   }
 
+  private async draftBoxPreferences(): Promise<preferences.Preferences> {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    if (context === undefined) { throw new Error('Timeline host context unavailable'); }
+    const options: preferences.Options = { name: 'timeline_draft_box' };
+    return preferences.getPreferences(context, options);
+  }
+
+  private async loadDraftBox(): Promise<void> {
+    if (this.draftBoxReady || this.draftBoxBusy) { return; }
+    this.draftBoxBusy = true;
+    this.draftBoxMessage = '';
+    try {
+      const store: preferences.Preferences = await this.draftBoxPreferences();
+      const raw: preferences.ValueType = await store.get('items_v1', '');
+      if (typeof raw !== 'string') { throw new Error('Invalid draft box'); }
+      this.draftBoxItems = decodeDraftBox(raw);
+      this.draftBoxReady = true;
+    } catch (_error) {
+      this.draftBoxMessage = '草稿箱暂时无法读取，请重试。';
+    } finally {
+      this.draftBoxBusy = false;
+    }
+  }
+
+  private async persistDraftBox(items: SavedDraftItem[]): Promise<boolean> {
+    if (!this.draftBoxReady || this.draftBoxBusy || !this.canChangeDraftPhotos()) { return false; }
+    this.draftBoxBusy = true;
+    this.postDraftBusy = true;
+    this.draftBoxMessage = '';
+    try {
+      const store: preferences.Preferences = await this.draftBoxPreferences();
+      const raw: string = encodeDraftBox(items);
+      await store.put('items_v1', raw);
+      await store.flush();
+      this.draftBoxItems = decodeDraftBox(raw);
+      return true;
+    } catch (_error) {
+      this.draftBoxMessage = '草稿箱未能写入，当前内容仍保留。';
+      return false;
+    } finally {
+      this.postDraftBusy = false;
+      this.draftBoxBusy = false;
+    }
+  }
+
+  private async saveToDraftBox(): Promise<void> {
+    if (!this.canChangeDraftPhotos() || !this.draftBoxReady || this.draftBoxBusy) { return; }
+    const parts: string[] = this.composerParts().map((part: ThreadPart): string => part.body);
+    if (!parts.some((body: string): boolean => body.trim().length > 0) ||
+      parts.some((body: string): boolean => body.length > POST_DRAFT_LIMIT)) {
+      this.postDraftMessage = '请先填写有效的草稿正文。';
+      return;
+    }
+    this.stopComposerInput();
+    const nowMs: number = Math.max(Date.now(), (this.draftBoxItems[0]?.updatedAt ?? 0) + 1);
+    const id: string = this.activeDraftId || 'draft-' + nowMs.toString();
+    if (await this.persistDraftBox(upsertDraftItem(this.draftBoxItems, id, parts, nowMs))) {
+      this.activeDraftId = id;
+      this.postDraftMessage = '文字已存入草稿箱。';
+    } else {
+      this.postDraftMessage = this.draftBoxMessage;
+    }
+  }
+
+  private loadFromDraftBox(item: SavedDraftItem): void {
+    if (!this.canChangeDraftPhotos() || this.draftBoxBusy) { return; }
+    if (this.draftChanged() || this.quotedTargetPost !== undefined) {
+      const dialog: AlertDialogParamWithButtons = {
+        title: '载入这份草稿？', message: '当前未保存的修改和引用将被替换，请先保存需要保留的内容。',
+        primaryButton: { value: '取消', action: (): void => {} },
+        secondaryButton: { value: '载入草稿', action: (): void => { this.applyDraftBoxItem(item); } }
+      };
+      this.getUIContext().showAlertDialog(dialog);
+    } else {
+      this.applyDraftBoxItem(item);
+    }
+  }
+
+  private applyDraftBoxItem(item: SavedDraftItem): void {
+    if (!this.canChangeDraftPhotos() || this.draftBoxBusy) { return; }
+    const stored: SavedDraftItem | undefined = this.draftBoxItems.find((draft: SavedDraftItem): boolean => draft.id === item.id);
+    if (stored === undefined || stored.parts.length === 0 || stored.parts.length > MAX_THREAD_PARTS ||
+      stored.parts.some((body: string): boolean => body.length > POST_DRAFT_LIMIT)) { return; }
+    this.stopComposerInput();
+    const oldParts: ThreadPart[] = this.composerParts();
+    const parts: ThreadPart[] = stored.parts.map((body: string): ThreadPart => this.makePart(body, []));
+    this.setComposerParts(parts, 0);
+    this.activeDraftId = stored.id;
+    this.quotedTargetPost = undefined;
+    this.draftBoxVisible = false;
+    this.previewReturnOffset = -1;
+    this.composerScroller.scrollTo({ xOffset: 0, yOffset: 0, animation: false });
+    this.postDraftMessage = '已载入草稿箱内容。';
+    this.releaseParts(oldParts);
+  }
+
+  private async deleteFromDraftBox(id: string): Promise<void> {
+    if (!this.canChangeDraftPhotos() || this.draftBoxBusy ||
+      !this.draftBoxItems.some((item: SavedDraftItem): boolean => item.id === id)) { return; }
+    this.stopComposerInput();
+    if (await this.persistDraftBox(removeDraftItem(this.draftBoxItems, id))) {
+      if (this.activeDraftId === id) { this.activeDraftId = ''; }
+      this.postDraftMessage = '已从草稿箱删除，当前编辑内容仍保留。';
+    } else {
+      this.postDraftMessage = this.draftBoxMessage;
+    }
+  }
+
   private async postDraftPreferences(): Promise<preferences.Preferences> {
     const context = this.getUIContext().getHostContext();
     if (context === undefined) {
@@ -1455,6 +1623,8 @@ struct Timeline {
     this.rememberReadingPosition();
     this.timelineVisible = false;
     this.restoreSavedParts();
+    this.activeDraftId = '';
+    this.draftBoxVisible = false;
     this.postDraftMessage = '';
     this.draftDecision = DraftDecision.None;
     this.previewReturnOffset = -1;
@@ -1464,6 +1634,9 @@ struct Timeline {
       this.restoreSavedParts();
       this.postDraftLoadId += 1;
       this.postDraftBusy = false;
+      this.quotedTargetPost = undefined;
+      this.activeDraftId = '';
+      this.draftBoxVisible = false;
       this.closePostPreview();
       this.releaseParts(abandoned);
       this.onPageShow();
@@ -1707,7 +1880,8 @@ struct Timeline {
   }
 
   private requestComposerExit(): void {
-    if (this.photoPicking || (this.postDraftReady && this.postDraftBusy) || (this.showingPostPreview && this.libraryBusy)) {
+    if (this.publishingToThreads || this.photoPicking || (this.postDraftReady && this.postDraftBusy) ||
+      (this.showingPostPreview && this.libraryBusy)) {
       return;
     }
     if (this.showingPostPreview) {
@@ -1756,6 +1930,7 @@ struct Timeline {
       this.savedDraftVideo = root.video;
       this.savedContinuation = remaining;
       this.setComposerParts(parts, index);
+      if (clear) { this.activeDraftId = ''; this.quotedTargetPost = undefined; }
       written = true;
       this.postDraftMessage = clear ? '本机草稿已清空。' : '草稿已保存到本机。';
     } catch (_error) {
@@ -1988,6 +2163,22 @@ struct Timeline {
   }
 
   @Builder
+  ComposerQuoteNotice() {
+    if (this.quotedTargetPost !== undefined) {
+      Row({ space: 8 }) {
+        Text('正在引用 @' + (this.quotedTargetPost?.username ?? '') + ' 的串文')
+          .id('composer-quote-notice').layoutWeight(1).fontSize(13).wordBreak(WordBreak.BREAK_WORD)
+          .fontColor($r('app.color.timeline_text_primary'))
+        Button('取消引用').id('composer-quote-cancel').buttonStyle(ButtonStyleMode.TEXTUAL)
+          .constraintSize({ minWidth: 48, minHeight: 44 }).fontColor($r('app.color.timeline_text_secondary'))
+          .enabled(!this.publishingToThreads && !this.postDraftBusy && !this.photoPicking)
+          .onClick((): void => { this.quotedTargetPost = undefined; this.publishThreadsMessage = ''; })
+      }.width('100%').padding({ left: 12, right: 4, top: 4, bottom: 4 })
+        .backgroundColor($r('app.color.timeline_surface_muted')).borderRadius(12)
+    }
+  }
+
+  @Builder
   ComposerHeading(preview: boolean) {
     Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8) } }) {
       Button(preview ? '返回编辑' : '返回').id(preview ? 'composer-preview-back' : 'composer-back')
@@ -2008,6 +2199,7 @@ struct Timeline {
       this.ComposerHeading(true)
       Scroll() {
         Column({ space: 14 }) {
+          this.ComposerQuoteNotice()
           Column({ space: 4 }) {
             Text('确认后加入本机时间线').fontSize(15).fontWeight(FontWeight.Medium)
               .width('100%').fontColor($r('app.color.timeline_text_primary'))
@@ -2193,13 +2385,69 @@ struct Timeline {
   }
 
   @Builder
+  ComposerDraftBox() {
+    Column({ space: 4 }) {
+      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8) } }) {
+        Button('存入草稿箱').id('composer-draft-box-save').buttonStyle(ButtonStyleMode.TEXTUAL)
+          .constraintSize({ minHeight: 44 }).padding({ left: 4, right: 8 }).fontSize(13)
+          .fontColor($r('app.color.timeline_text_primary'))
+          .enabled(this.canChangeDraftPhotos() && this.draftBoxReady && !this.draftBoxBusy)
+          .onClick((): void => { this.saveToDraftBox(); })
+        Button('草稿箱(' + this.draftBoxItems.length.toString() + ')').id('composer-draft-box-toggle')
+          .buttonStyle(ButtonStyleMode.TEXTUAL).constraintSize({ minHeight: 44 }).fontSize(13)
+          .padding({ left: 8, right: 8 }).fontColor($r('app.color.timeline_text_secondary'))
+          .accessibilitySelected(this.draftBoxVisible).enabled(this.canChangeDraftPhotos() && !this.draftBoxBusy)
+          .onClick((): void => {
+            this.stopComposerInput();
+            this.draftBoxVisible = !this.draftBoxVisible;
+            if (this.draftBoxVisible && !this.draftBoxReady) { this.loadDraftBox(); }
+          })
+      }.width('100%')
+      Text('草稿箱仅保存文字，附件与引用不随草稿载入。').width('100%').fontSize(12)
+        .wordBreak(WordBreak.BREAK_WORD).fontColor($r('app.color.timeline_text_secondary'))
+      if (this.draftBoxVisible) {
+        if (this.draftBoxBusy) {
+          Text('正在读取草稿箱…').fontSize(13).fontColor($r('app.color.timeline_text_secondary'))
+        }
+        if (this.draftBoxMessage.length > 0) {
+          Text(this.draftBoxMessage).id('composer-draft-box-message').width('100%').fontSize(13)
+            .wordBreak(WordBreak.BREAK_WORD).fontColor($r('app.color.timeline_text_secondary'))
+        }
+        if (!this.draftBoxReady && !this.draftBoxBusy) {
+          Button('重新读取草稿箱').id('composer-draft-box-retry').buttonStyle(ButtonStyleMode.TEXTUAL)
+            .constraintSize({ minHeight: 44 }).onClick((): void => { this.loadDraftBox(); })
+        } else if (this.draftBoxReady && this.draftBoxItems.length === 0) {
+          Text('草稿箱还没有内容。').fontSize(13).fontColor($r('app.color.timeline_text_secondary'))
+        }
+        ForEach(this.draftBoxItems, (item: SavedDraftItem): void => {
+          Row({ space: 8 }) {
+            Button(item.title).id('composer-draft-box-load-' + item.id).buttonStyle(ButtonStyleMode.TEXTUAL)
+              .layoutWeight(1).constraintSize({ minHeight: 44 }).labelStyle({ maxLines: 1 })
+              .fontSize(13).fontColor($r('app.color.timeline_text_primary'))
+              .accessibilityText('载入草稿：' + item.title)
+              .enabled(this.canChangeDraftPhotos() && !this.draftBoxBusy)
+              .onClick((): void => { this.loadFromDraftBox(item); })
+            Button('删除').id('composer-draft-box-delete-' + item.id).buttonStyle(ButtonStyleMode.TEXTUAL)
+              .constraintSize({ minWidth: 48, minHeight: 44 }).fontSize(13)
+              .fontColor($r('app.color.timeline_text_secondary')).accessibilityText('删除草稿：' + item.title)
+              .enabled(this.canChangeDraftPhotos() && !this.draftBoxBusy)
+              .onClick((): void => { this.deleteFromDraftBox(item.id); })
+          }.width('100%')
+        }, (item: SavedDraftItem): string => item.id + ':' + item.updatedAt.toString())
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
   ComposerContent() {
     Column() {
       this.ComposerHeading(false)
       Scroll(this.composerScroller) {
         Column({ space: 10 }) {
+          this.ComposerQuoteNotice()
           Text('只保存在这台设备，不会发布到 Threads。').fontSize(13).fontColor($r('app.color.timeline_text_secondary'))
           if (this.postDraftReady) {
+            this.ComposerDraftBox()
             ThreadPartPicker({ count: this.draftParts.length, activeIndex: this.activeDraftPart,
               maxParts: MAX_THREAD_PARTS, editable: this.canChangeDraftPhotos(),
               onSelect: (index: number) => this.selectDraftPart(index), onAdd: () => this.addDraftPart(),
@@ -2593,12 +2841,15 @@ struct Timeline {
         motionStyle: this.motionStyle,
         likedKeys: this.liveLikedKeys,
         savedKeys: this.liveSavedKeys,
+        repostedKeys: this.liveRepostedKeys,
         localPostCount: this.library.posts.length,
         actionNotice: this.liveActionNotice,
         onOpenPost: (item: PublicPost) => this.openOfficialThreadDetail(item),
         onOpenAuthor: (username: string) => this.openOfficialAuthor(username),
         onToggleLike: (item: PublicPost) => this.toggleLiveLike(item),
         onToggleSave: (item: PublicPost) => this.toggleLiveSave(item),
+        onToggleRepost: (item: PublicPost): void => { this.toggleLiveRepost(item); },
+        onQuote: (item: PublicPost): void => { this.openQuoteComposer(item); },
         onShare: (item: PublicPost) => this.shareOfficialPost(item),
         onOpenLogin: () => { this.openWeb(true); },
         onOpenCompose: () => this.openComposer(),

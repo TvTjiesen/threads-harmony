@@ -207,3 +207,17 @@ test('Stage 3 session and native client contain zero credential literals or raw 
     assert.doesNotMatch(src, /console\.(?:log|info|warn|error)|hilog\./i);
   }
 });
+
+test('native client exports repost and quote mutations with official endpoints and zero sensitive literals', () => {
+  assert.match(clientSource, /export\s+async\s+function\s+mutateNativeRepost\s*\(\s*postId:\s*string\s*,\s*repost:\s*boolean\s*\)\s*:\s*Promise<NativeWriteResult>/);
+  assert.match(clientSource, /export\s+async\s+function\s+mutateNativeQuotePost\s*\(\s*caption:\s*string\s*,\s*quotedPostId:\s*string\s*\)\s*:\s*Promise<NativeWriteResult>/);
+  assert.match(clientSource, /'\/api\/v1\/repost\/create_repost\/'/);
+  assert.match(clientSource, /'\/api\/v1\/repost\/delete_text_app_repost\/'/);
+  assert.match(clientSource, /'\/api\/v1\/media\/configure_text_only_post\/'/);
+  assert.match(clientSource, /repost\s*\?\s*'\/api\/v1\/repost\/create_repost\/'\s*:\s*'\/api\/v1\/repost\/delete_text_app_repost\/'/);
+  assert.match(clientSource, /\[\s*\[\s*'media_id'\s*,\s*cleanId\s*\]\s*\]/);
+  assert.match(clientSource, /quoted_post_id\?:\s*string/);
+  assert.match(clientSource, /quoted_post_id:\s*cleanQuotedId/);
+  assert.doesNotMatch(clientSource, /\b(?:sessionid|csrftoken|ds_user_id)[ \t]*=/i);
+  assert.doesNotMatch(clientSource, /console\.(?:log|info|warn|error)|hilog\./i);
+});
